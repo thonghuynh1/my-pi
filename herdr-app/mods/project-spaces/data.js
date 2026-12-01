@@ -124,6 +124,14 @@ export function resumablePanes(panes, terminals) {
   }
   return out;
 }
+// A main checkout's named space, shown dimmed beside the project (after
+// Orca's better-sidebar): tstack names spaces after their task, so the task
+// stays visible without hiding the repo. Null when the space is unnamed or
+// its name already says the project.
+export function spaceAside(space, projectName) {
+  if (!space?.named || !projectName || !space.name) return null;
+  return space.name !== projectName && !space.name.includes(projectName) ? space.name : null;
+}
 export function removalBlock(row, open) {
   if (!row) return "Worktree is no longer registered. Refresh the list.";
   if (row.main || row.bare) return "The main checkout cannot be removed here.";

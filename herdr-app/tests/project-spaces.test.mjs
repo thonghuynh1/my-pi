@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { parseWorktrees, parseStatus, inside, projectKey, checkoutFor, spacesFor, removalBlock, resumeCommand, resumablePanes } from '../mods/project-spaces/data.js';
+import { parseWorktrees, parseStatus, inside, projectKey, checkoutFor, spacesFor, removalBlock, resumeCommand, resumablePanes, spaceAside } from '../mods/project-spaces/data.js';
 
 test('NUL worktree records preserve unusual paths, detached, locked, prunable and bare entries', () => {
   const rows = parseWorktrees('worktree C:/项目/repo\0HEAD abc\0branch refs/heads/main\0\0worktree C:/tree with\nnewline\0HEAD def\0detached\0locked reason\0\0worktree C:/missing\0prunable missing gitdir\0\0worktree C:/bare\0bare\0\0');
@@ -14,6 +14,15 @@ test('NUL worktree records preserve unusual paths, detached, locked, prunable an
   assert.equal(rows[1].branch, null); assert.equal(rows[1].locked, 'reason');
   assert.equal(rows[2].prunable, 'missing gitdir'); assert.equal(rows[3].bare, true);
   assert.deepEqual(parseWorktrees(''), []);
+});
+
+test('space aside keeps a named main-checkout space beside its project, like Orca', () => {
+  assert.equal(spaceAside({ name: 'Fix login', named: true }, 'Repo'), 'Fix login');
+  assert.equal(spaceAside({ name: 'Fix login', named: false }, 'Repo'), null);
+  assert.equal(spaceAside({ name: 'Repo', named: true }, 'Repo'), null);
+  assert.equal(spaceAside({ name: 'Repo task', named: true }, 'Repo'), null);
+  assert.equal(spaceAside({ name: 'Fix login', named: true }, null), null);
+  assert.equal(spaceAside(null, 'Repo'), null);
 });
 
 test('status tracks changes and upstream without implying deletion safety', () => {

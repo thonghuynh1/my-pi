@@ -116,6 +116,38 @@ test('space tree names each space, folds inactive ones, and keeps pane detail in
   assert.equal(/on_hover|hoverWork/.test(source),false,'no hover state: it rebuilds the list mid-scroll');
 });
 
+test('main checkout card shows its named space dimmed beside the branch; a linked card does not', () => {
+  const text=[];
+  const element=()=>{
+    let proxy;
+    proxy=new Proxy({}, {get:(_target,key)=>(...args)=>{
+      if(key==='when' && args[0]) args[1](proxy);
+      if(key==='child' && typeof args[0]==='string') text.push(args[0]);
+      return proxy;
+    }});
+    return proxy;
+  };
+  const dependencies={...data,View:class {},div:element,h_flex:element,v_flex:element,
+    svg:()=>element(),theme:()=>({}),shared:()=>[],panes:()=>[],terminals:()=>[]};
+  let current=[];
+  dependencies.spaces=()=>current;
+  const Projects=new Function(...Object.keys(dependencies),source)(...Object.values(dependencies));
+  const view=new Projects();
+  Object.assign(view,{projects:[{key:'p',name:'Repo'}],rows:{p:[{path:'C:/Repo',branch:'main',main:true,status:{dirty:false}}]},
+    collapsed:new Set(),errors:{},error:'',busy:false});
+  current=[{id:'s1',name:'Fix login',named:true,folder:'C:/Repo',tabs:[],status:null}];
+  view.render({});
+  assert.ok(text.includes('Repo'),'project header shows the repo name');
+  assert.ok(text.includes('main'),'main card shows its branch');
+  assert.ok(text.includes('Fix login'),'named space rides beside the main checkout');
+  text.length=0;
+  view.rows={p:[{path:'C:/Repo/trees/topic',branch:'topic',main:false,status:{dirty:false}}]};
+  current=[{id:'s2',name:'Fix login',named:true,folder:'C:/Repo/trees/topic',tabs:[],status:null}];
+  view.render({});
+  assert.ok(text.includes('topic'),'linked card shows its branch');
+  assert.equal(text.includes('Fix login'),false,'linked checkout keeps the space name off the card');
+});
+
 test('collapsed project shows a working agent in its header, below attention priority', () => {
   const text=[];
   const element=()=>{

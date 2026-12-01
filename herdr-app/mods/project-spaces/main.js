@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, panes, terminals, exec, hc, run, theme, props, openOverlay, closeOverlay, pickFolder, window, shared, setShared, notify } from "herdr";
-import { normalize, inside, projectKey, basename, parseWorktrees, parseStatus, locations, spacesFor, projectSpaceIndex, removalBlock, resumablePanes, resumeCommand, resumeName } from "./data.js";
+import { normalize, inside, projectKey, basename, parseWorktrees, parseStatus, locations, spacesFor, projectSpaceIndex, removalBlock, resumablePanes, resumeCommand, resumeName, spaceAside } from "./data.js";
 
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"];
 async function git(cwd, args, machine) {
@@ -362,6 +362,10 @@ export default class Projects extends View {
           ? [row.status.ahead ? `↑${row.status.ahead}` : "", row.status.behind ? `↓${row.status.behind}` : ""].filter(Boolean).join(" ")
           : "";
         const available = !deleting && !row.bare && !row.prunable && !stale;
+        // Orca fit: a main checkout's only space is represented by this card,
+        // so its (task) name rides dimmed beside the branch; with several
+        // spaces each grouped head below already names its own space.
+        const aside = row.main && open.length === 1 ? spaceAside(open[0], project.name) : null;
         const warning = row.error || row.prunable || !row.status || row.bare;
         const health = warning ? t.blocked : row.status.dirty ? t.ansi3 : t.ansi2;
         return v_flex().id(`checkout-${project.key}-${i}`).flex_none().px(8).py(5).gap(3).rounded(8)
@@ -377,8 +381,11 @@ export default class Projects extends View {
           })
           .child(h_flex().gap(6).items_center()
             .child(svg(`mods/project-spaces/${row.main ? "home" : "branch"}.svg`).size(13).flex_none().text_color(tint))
-            .child(div().flex_1().min_w(0).truncate().text_color(deleting ? t.dim : t.foreground).text_size(12).font_semibold()
+            .child(div().min_w(0).truncate().text_color(deleting ? t.dim : t.foreground).text_size(12).font_semibold()
+              .when(!aside, el => el.flex_1())
+              .when(Boolean(aside), el => el.flex_none().max_w_full())
               .child(row.branch || (row.bare ? "bare" : `detached ${(row.head || "").slice(0, 7)}`)))
+            .when(Boolean(aside), el => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(aside)))
             .when(active && !needs && !busy, el => el.child(badge("Here", tint, t)))
             .when(needs, el => el.child(attentionPill(status, t)))
             .when(busy, el => el.child(workingPill(t))))

@@ -11,7 +11,8 @@ Modified files:
   space keeps the worktree row as before, and any further spaces in that same
   worktree sit inside it as spaces (own name, color tile, per-space agent fold)
   instead of looking like more worktrees; issue badges beside PR badges, both opening the issues mod's viewer;
-  a live-ports plug icon on the branch line; the hover card; repo-row hover buttons
+  a live-ports plug icon on the branch line; the hover card; a project row shows its repo (or
+  project-settings) name even when its space is named, with the space name dimmed beside it; repo-row hover buttons
   (fold worktrees, menu, new worktree); one section per machine (bold bar, green dot while connected, a
   rule between machines); folders (`views/groups.js`): any space or repo can be filed, by dragging
   it onto a folder header, beside a row in another folder, onto the take-out or new-folder targets

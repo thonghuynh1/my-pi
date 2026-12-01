@@ -50,8 +50,14 @@ const WT_KEY = "better-sidebar.worktrees";
 const normPath = (p) => (p ?? "").replaceAll("\\", "/").replace(/\/+$/, "");
 // A project's own settings (project-settings mod): display name and icon, keyed by machine and main checkout.
 const projectOf = (w, g) => (g?.repo ? (shared("projects.settings") ?? {})[JSON.stringify([w.machine ?? null, repoRoot(g)])] ?? null : null);
-// The name a row shows: a space you named keeps it; a project's main checkout shows its display name.
-const shownName = (w, g) => (!w.named && g && !g.linked && projectOf(w, g)?.name) || w.name;
+// The name a row shows: a project's main checkout shows the project, even when its space
+// is named (tstack names them after its task); any other space shows its own name.
+const shownName = (w, g) => (g && !g.linked && (projectOf(w, g)?.name || g.name)) || w.name;
+// A project row's named space, beside the project, unless its name already says the project.
+const spaceAside = (w, g) => {
+  const project = shownName(w, g);
+  return w.named && project !== w.name && !w.name.includes(project) ? w.name : null;
+};
 const rowHeight = ({ tree }) => (tree ? 28 : 30);
 
 // Watches and terminal events handle most changes. Poll visible repositories
@@ -1665,7 +1671,10 @@ export class Spaces {
       .child(
         // A space inside a worktree shows its own name; its worktree's row
         // above carries the branch.
-        div().flex_1().min_w(0).truncate().tooltip(w.name).text_color(t.foreground).child(subspace ? w.name : shownName(w, g)),
+        h_flex().flex_1().min_w(0).gap(6).items_center().tooltip(w.name)
+          .child(div().flex_none().max_w_full().truncate().text_color(t.foreground).child(subspace || tree ? w.name : shownName(w, g)))
+          .when(!subspace && !tree && Boolean(spaceAside(w, g)), (el) =>
+            el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(spaceAside(w, g)))),
       )
       .when(!subspace && !tree && Boolean(g) && !g.linked, (el) => el.child(this.repoButtons(w, g, t)))
       .when(subspace && this.hasAgents(w, g) && (this.hovering === w.id || this.agentsHidden(w, g)), (el) =>
@@ -1766,7 +1775,7 @@ export class Spaces {
       .text_size(TEXT.avatar)
       .font_bold()
       .text_color("#ffffff")
-      .child([...w.name][0]?.toUpperCase() ?? "?");
+      .child([...shownName(w, g)][0]?.toUpperCase() ?? "?");
   }
 
   compact(r, t) {

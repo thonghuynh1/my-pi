@@ -46,6 +46,7 @@ import {
   type ModelRef,
 } from "./lib/codex-accounts.ts";
 import { createCodexCloneProvider } from "./lib/codex-providers.ts";
+import { AGY_SWITCHED, agyAccountsSnapshot, lastKnownUsage, syncAgyAccounts, type AgyAccount, type AgyAccounts } from "./lib/agy-accounts.ts";
 import { TextPrompt, centerText, wrapInBox } from "./lib/picker-ui.ts";
 import { createCodexUsageReader } from "./lib/provider-usage/codex.ts";
 import { parseCodex } from "./lib/provider-usage/model.ts";
@@ -65,13 +66,17 @@ export type AccountRow =
   | CodexRow
   | { kind: "codex-add" }
   | { kind: "claude"; profile: ClaudeProfile; ready: boolean; main: boolean; identity?: ClaudeIdentity }
-  | { kind: "claude-add" };
+  | { kind: "claude-add" }
+  | { kind: "agy"; account: AgyAccount; active: boolean }
+  | { kind: "agy-add" };
 
 export type AccountAction =
   | { kind: "main" | "sub" | "rename" | "remove" | "login"; provider: string }
   | { kind: "add" }
   | { kind: "claude-main" | "claude-login" | "claude-remove"; id: ClaudeProfileId }
-  | { kind: "claude-add" };
+  | { kind: "claude-add" }
+  | { kind: "agy-switch" | "agy-remove"; email: string }
+  | { kind: "agy-add" };
 
 export interface AccountView {
   rows: AccountRow[];
@@ -80,6 +85,7 @@ export interface AccountView {
   sub?: ModelRef;
   duplicates: string[][];
   claudeDuplicates: string[][];
+  agyError?: string;
 }
 
 export function slotName(slot: CodexSlot, identity: CodexIdentity | undefined): string {
@@ -93,6 +99,8 @@ export function buildAccountView(input: {
   mainDefault?: ModelRef;
   sub?: ModelRef;
   claude: { profile: ClaudeProfile; ready: boolean; identity?: ClaudeIdentity }[];
+  agy?: AgyAccounts;
+  agyError?: string;
 }): AccountView {
   const rows: AccountRow[] = input.slots.map((slot) => ({
     kind: "codex",
@@ -108,8 +116,12 @@ export function buildAccountView(input: {
     rows.push({ kind: "claude", profile, ready, main: input.main?.provider === profile.provider, ...(identity ? { identity } : {}) });
   }
   rows.push({ kind: "claude-add" });
+  if (input.agy) {
+    for (const account of input.agy.accounts) rows.push({ kind: "agy", account, active: account.email === input.agy.active });
+    rows.push({ kind: "agy-add" });
+  }
   return {
-    rows, main: input.main, mainDefault: input.mainDefault, sub: input.sub,
+    rows, main: input.main, mainDefault: input.mainDefault, sub: input.sub, ...(input.agyError ? { agyError: input.agyError } : {}),
     duplicates: duplicateSlots(input.identities),
     claudeDuplicates: duplicateSlots(new Map(input.claude.map(({ profile, identity }) => [profile.name, identity]))),
   };
@@ -118,7 +130,16 @@ export function buildAccountView(input: {
 // Maps a key on the selected row to an action; undefined = not applicable.
 export function actionForKey(row: AccountRow, key: "enter" | "m" | "s" | "a" | "l" | "r" | "x"): AccountAction | undefined {
   const claudeSection = row.kind === "claude" || row.kind === "claude-add";
-  if (key === "a") return claudeSection ? { kind: "claude-add" } : { kind: "add" };
+  const agySection = row.kind === "agy" || row.kind === "agy-add";
+  if (key === "a") return agySection ? { kind: "agy-add" } : claudeSection ? { kind: "claude-add" } : { kind: "add" };
+  if (row.kind === "agy-add") return key === "enter" ? { kind: "agy-add" } : undefined;
+  if (row.kind === "agy") {
+    // The signed-in login is saved again on every sync, so it cannot be removed.
+    if (row.active) return undefined;
+    if (key === "enter" || key === "m") return { kind: "agy-switch", email: row.account.email };
+    if (key === "x") return { kind: "agy-remove", email: row.account.email };
+    return undefined;
+  }
   if (row.kind === "codex-add") return key === "enter" ? { kind: "add" } : undefined;
   if (row.kind === "claude-add") return key === "enter" ? { kind: "claude-add" } : undefined;
   if (row.kind === "claude") {
@@ -237,10 +258,15 @@ export class AccountsModal implements Component {
     lines.push("");
     lines.push(t.fg("dim", " CODEX ACCOUNTS"));
     let claudeHeader = false;
+    let agyHeader = false;
     this.view.rows.forEach((row, index) => {
       if ((row.kind === "claude" || row.kind === "claude-add") && !claudeHeader) {
         claudeHeader = true;
         lines.push("", t.fg("dim", " CLAUDE ACCOUNTS"));
+      }
+      if ((row.kind === "agy" || row.kind === "agy-add") && !agyHeader) {
+        agyHeader = true;
+        lines.push("", t.fg("dim", " ANTIGRAVITY ACCOUNTS (agy CLI)"));
       }
       const pointer = index === this.selected ? t.fg("accent", "▸ ") : "  ";
       lines.push(truncateToWidth(` ${pointer}${this.renderRow(row)}`, inner));
@@ -248,6 +274,7 @@ export class AccountsModal implements Component {
     for (const group of this.view.duplicates) {
       lines.push("", t.fg("error", ` ⚠ ${group.join(" and ")} hold the same ChatGPT login; their token refreshes will log each other out. Remove one (x).`));
     }
+    if (this.view.agyError) lines.push("", t.fg("warning", ` agy accounts unavailable: ${this.view.agyError}`));
     for (const group of this.view.claudeDuplicates) {
       lines.push("", t.fg("error", ` ⚠ ${group.join(" and ")} share one Claude account and its usage. Press l on one to sign in again.`));
     }
@@ -259,6 +286,11 @@ export class AccountsModal implements Component {
     const t = this.theme;
     if (row.kind === "codex-add") return t.fg("accent", "+ Add Codex account");
     if (row.kind === "claude-add") return t.fg("accent", "+ Add Claude account");
+    if (row.kind === "agy-add") return t.fg("accent", "+ Add agy account");
+    if (row.kind === "agy") {
+      const pad = (s: string, n: number) => s + " ".repeat(Math.max(1, n - visibleWidth(s)));
+      return `${pad(row.account.email, 34)}${pad(row.active ? t.fg("success", "[active]") : "", 10)}${t.fg("dim", agyUsageText(row.account))}`;
+    }
     if (row.kind === "claude") {
       const detail = !row.ready ? "not logged in · press l" : row.identity?.email ?? "";
       const pad = (s: string, n: number) => s + " ".repeat(Math.max(1, n - visibleWidth(s)));
@@ -278,9 +310,21 @@ export class AccountsModal implements Component {
   private hint(): string {
     const row = this.view.rows[this.selected];
     if (row?.kind === "claude") return `Enter/m main · a add · l ${row.ready ? "sign in again" : "login"} · x remove · ↑/↓ move · Esc close`;
-    if (row?.kind === "codex-add" || row?.kind === "claude-add") return "Enter add account · ↑/↓ move · Esc close";
+    if (row?.kind === "agy") return row.active ? "Signed in to agy now · a add · ↑/↓ move · Esc close" : "Enter/m switch agy to this account · a add · x remove · ↑/↓ move · Esc close";
+    if (row?.kind === "codex-add" || row?.kind === "claude-add" || row?.kind === "agy-add") return "Enter add account · ↑/↓ move · Esc close";
     return "Enter/m main · s subagents · a add · l login · r rename · x remove · u usage · Esc close";
   }
+}
+
+export function agyUsageText(account: AgyAccount, now = Date.now()): string {
+  if (!account.usage) return "usage not seen yet";
+  const value = lastKnownUsage(account.usage.value, now);
+  if (value.kind !== "quota") return "";
+  const pct = (id: string, windows: readonly { id: string; usedPercent: number }[]) => {
+    const w = windows.find((item) => item.id === id);
+    return w ? `${Math.round(w.usedPercent)}%` : "–";
+  };
+  return value.groups.map((g) => `${g.shortName.replace(/^AG /, "")} ${pct("5h", g.windows)}/${pct("week", g.windows)}`).join(" · ") + " used (5h/wk)";
 }
 
 // ---- actions ---------------------------------------------------------------------
@@ -306,7 +350,7 @@ function registerAllSlots(pi: ExtensionAPI, models: readonly object[]): void {
   }
 }
 
-function buildView(ctx: ExtensionContext): AccountView {
+function buildView(ctx: ExtensionContext, agy?: { value?: AgyAccounts; error?: string }): AccountView {
   const paths = defaultCodexPaths();
   const slots = loadCodexSlots(paths.configFile);
   const profiles = claudeProfiles();
@@ -317,7 +361,59 @@ function buildView(ctx: ExtensionContext): AccountView {
     mainDefault: readMainDefault(paths.settingsFile),
     sub: readSubagentDefault(paths.subagentModelsFile),
     claude: profiles.map((profile) => ({ profile, ready: isProfileReady(profile.configDir), identity: claudeIdentity(profile.configDir) })),
+    ...(agy?.value ? { agy: agy.value } : {}),
+    ...(agy?.error ? { agyError: agy.error } : {}),
   });
+}
+
+// Opening the modal saves the signed-in agy login, so the first visit enrolls it.
+async function loadAgy(): Promise<{ value?: AgyAccounts; error?: string } | undefined> {
+  if (process.platform !== "win32") return undefined;
+  try {
+    return { value: await syncAgyAccounts() };
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+}
+
+async function switchAgy(pi: ExtensionAPI, ctx: ExtensionCommandContext, email: string): Promise<void> {
+  try {
+    await syncAgyAccounts({ op: "switch", email });
+  } catch (error) {
+    ctx.ui.notify(`Could not switch agy: ${(error as Error).message}`, "error");
+    return;
+  }
+  pi.events?.emit(AGY_SWITCHED, email);
+  ctx.ui.notify(`agy now uses ${email}. New agy runs pick it up; restart any agy session that is already open.`, "info");
+}
+
+async function addAgy(pi: ExtensionAPI, ctx: ExtensionCommandContext, active: string | undefined): Promise<void> {
+  if (active) {
+    if (!(await ctx.ui.confirm("Sign agy out to add another account?", `${active} is saved first, so you can switch back to it at any time.`))) return;
+    try {
+      await syncAgyAccounts({ op: "signout", email: active });
+    } catch (error) {
+      ctx.ui.notify(`Could not sign agy out: ${(error as Error).message}`, "error");
+      return;
+    }
+    pi.events?.emit(AGY_SWITCHED, undefined);
+  }
+  ctx.ui.notify([
+    "Run agy in a terminal (no arguments) and sign in with the other Google account.",
+    "Then reopen /account; it saves the new login and lists both accounts.",
+    "Use this modal to switch. Avoid /logout inside agy, which may revoke the saved login.",
+  ].join("\n"), "info");
+}
+
+async function removeAgy(ctx: ExtensionCommandContext, email: string): Promise<void> {
+  if (!(await ctx.ui.confirm(`Remove ${email} from agy accounts?`, "Deletes the saved login copy from Credential Manager. To use it again, sign in to agy with it."))) return;
+  try {
+    await syncAgyAccounts({ op: "remove", email });
+  } catch (error) {
+    ctx.ui.notify(`Could not remove ${email}: ${(error as Error).message}`, "error");
+    return;
+  }
+  ctx.ui.notify(`Removed ${email}.`, "info");
 }
 
 async function assignRole(pi: ExtensionAPI, ctx: ExtensionCommandContext, role: "main" | "sub", provider: string): Promise<void> {
@@ -522,7 +618,8 @@ async function removeClaude(pi: ExtensionAPI, ctx: ExtensionCommandContext, id: 
 async function openModal(pi: ExtensionAPI, ctx: ExtensionCommandContext): Promise<void> {
   let selection = 0;
   for (;;) {
-    const view = buildView(ctx);
+    const agy = await loadAgy();
+    const view = buildView(ctx, agy);
     const loggedIn = view.rows.flatMap((r) => (r.kind === "codex" && r.identity ? [r.slot.provider] : []));
     refreshUsage(ctx, loggedIn, false);
     let modal: AccountsModal | undefined;
@@ -563,6 +660,15 @@ async function openModal(pi: ExtensionAPI, ctx: ExtensionCommandContext): Promis
       case "claude-add":
         await addClaude(pi, ctx);
         return;
+      case "agy-switch":
+        await switchAgy(pi, ctx, action.email);
+        continue;
+      case "agy-remove":
+        await removeAgy(ctx, action.email);
+        selection = 0;
+        continue;
+      case "agy-add":
+        return addAgy(pi, ctx, agy?.value?.active);
     }
   }
 }
@@ -580,7 +686,14 @@ function statusText(ctx: ExtensionContext): string {
     ...codex,
     "",
     claudeStatusLine(),
+    ...agyStatusLines(),
   ].join("\n");
+}
+
+function agyStatusLines(): string[] {
+  const agy = agyAccountsSnapshot();
+  if (agy.accounts.length === 0) return [];
+  return ["", "agy accounts:", ...agy.accounts.map((a) => `  ${a.email}${a.email === agy.active ? "  [active]" : ""}  ${agyUsageText(a)}`)];
 }
 
 export default function account(pi: ExtensionAPI): void {
@@ -612,7 +725,7 @@ export default function account(pi: ExtensionAPI): void {
   });
 
   managed.registerCommand("account", {
-    description: "Accounts modal: Codex accounts for main/subagents, Claude accounts for main, usage",
+    description: "Accounts modal: Codex accounts for main/subagents, Claude accounts for main, agy CLI account switch, usage",
     handler: async (args: string, ctx: ExtensionCommandContext) => {
       if (args.trim() === "status" || !ctx.hasUI || ctx.mode !== "tui") {
         ctx.ui.notify(statusText(ctx), "info");

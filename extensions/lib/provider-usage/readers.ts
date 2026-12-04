@@ -18,7 +18,12 @@ export type ProviderReader = { id: ProviderId; name: string; experimental?: bool
 export const CODEX_INITIALIZE = { id: 1, method: "initialize", params: { clientInfo: { name: "provider_usage", title: "Provider Usage", version: "0.1.0" } } };
 export const COPILOT_FIELDS = "{quota_snapshots: {premium_interactions: {credits_used: .quota_snapshots.premium_interactions.credits_used}}, quota_reset_date_utc: .quota_reset_date_utc}";
 export type ClaudeUsageAtReader = (run: ProcessRunner, signal: AbortSignal, configDir: string) => Promise<unknown>;
-export interface ProviderReaderOptions extends ScopeDependencies { codexSlots?: readonly CodexSlot[]; codexFetch?: typeof globalThis.fetch }
+export interface ProviderReaderOptions extends ScopeDependencies {
+  codexSlots?: readonly CodexSlot[];
+  codexFetch?: typeof globalThis.fetch;
+  // Started before each live agy read and committed with its result; failures never fail the read.
+  agyUsage?: () => Promise<(value: UsageMetric) => Promise<void>>;
+}
 export type ProviderReaderBundle = {
   readers: ProviderReader[];
   codexResetTargets: readonly CodexResetTarget[];
@@ -80,7 +85,12 @@ export function providerReaderBundle(run: ProcessRunner = runProcess, cursorRead
   });
   const readers: ProviderReader[] = [
     ...codexReaders,
-    { id: "antigravity", scope: usageScope("antigravity", undefined, scopeDependencies), name: "Antigravity", read: async (signal) => parseAntigravity(await run({ command: "agy", args: ["-p", "/usage", "--output-format", "json"] }, signal)) },
+    { id: "antigravity", scope: usageScope("antigravity", undefined, scopeDependencies), name: "Antigravity", read: async (signal) => {
+      const commit = scopeDependencies.agyUsage?.().catch(() => undefined);
+      const value = parseAntigravity(await run({ command: "agy", args: ["-p", "/usage", "--output-format", "json"] }, signal));
+      void commit?.then((record) => record?.(value)).catch(() => {});
+      return value;
+    } },
     { id: "copilot", scope: usageScope("copilot", undefined, scopeDependencies), name: "GitHub Copilot", experimental: true, read: async (signal) => parseCopilot(await run({ command: "gh", args: ["api", "/copilot_internal/user", "--jq", COPILOT_FIELDS] }, signal)) },
     { id: "cursor", scope: usageScope("cursor", undefined, scopeDependencies), name: "Cursor", experimental: true, read: async (signal) => {
       let raw: unknown;

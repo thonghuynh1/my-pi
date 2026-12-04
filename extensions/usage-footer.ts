@@ -7,6 +7,7 @@ import { providerReaderBundle, UsageReadError } from "./lib/provider-usage/reade
 import { createCodexResetFlow, type CodexResetFlow } from "./lib/provider-usage/codex-reset.ts";
 import { defaultCodexPaths, loadCodexSlots } from "./lib/codex-accounts.ts";
 import { isClaudeBridgeProvider } from "./lib/claude-profiles.ts";
+import { AGY_SWITCHED, agyAccountsSnapshot, beginAgyUsage, withAgyAccountStates } from "./lib/agy-accounts.ts";
 import { detailText, compactFooterRows, usageTable, type UsagePaint } from "./lib/provider-usage/model.ts";
 import {
   createManagedExtension,
@@ -269,7 +270,7 @@ export function installUsageFooter(pi: ExtensionAPI, ctx: ExtensionContext, moni
           `in ${compactNumber(totals.input)} · out ${compactNumber(totals.output)} · cache ${compactNumber(totals.cache)}`, cost];
         return layoutUsageLines(left.map((line) => theme.fg("warning", line)),
           theme.fg("accent", getModelLine(pi, ctx)),
-          compactFooterRows(monitor.snapshot(), (level, text) =>
+          compactFooterRows(withAgyAccountStates(monitor.snapshot(), agyAccountsSnapshot(), Date.now()), (level, text) =>
             theme.fg(level === "high" ? "error" : level === "warn" ? "warning" : "accent", text)), width);
       },
     };
@@ -307,7 +308,7 @@ export function usageDetailPanel(monitor: ProviderUsageMonitor, requestRender: (
     render(width: number) {
       const boxed = width >= 12;
       const inner = Math.max(1, boxed ? width - 4 : width);
-      const states = monitor.snapshot();
+      const states = withAgyAccountStates(monitor.snapshot(), agyAccountsSnapshot(), Date.now());
       let body: string[];
       if (flow?.visible()) body = flow.renderLines(inner);
       else if (detailed) {
@@ -350,6 +351,7 @@ export default function usageFooter(pi: ExtensionAPI, suppliedMonitor?: Provider
   let latestCtx: ExtensionContext | undefined;
   const bundle = suppliedMonitor ? undefined : providerReaderBundle(undefined, undefined, undefined, undefined, {
     codexSlots: loadCodexSlots(defaultCodexPaths().configFile),
+    agyUsage: () => beginAgyUsage(),
     cursorApiKey: async () => latestCtx?.modelRegistry.getApiKeyForProvider("cursor"),
     codexApiKey: async (provider = "openai-codex") => {
       const auth = await latestCtx?.modelRegistry.getProviderAuth(provider === "codex" ? "openai-codex" : provider);
@@ -377,6 +379,7 @@ export default function usageFooter(pi: ExtensionAPI, suppliedMonitor?: Provider
     if (enabled && isTui(ctx)) monitor.start();
   });
   pi.on("session_shutdown", () => { closeDetails?.(); monitor.stop(); latestCtx = undefined; });
+  pi.events?.on(AGY_SWITCHED, () => { void monitor.invalidateAndRefresh("antigravity").catch(() => {}); });
   pi.on("model_select", (_event, ctx) => install(ctx));
   pi.on("thinking_level_select", (_event, ctx) => install(ctx));
   pi.on("agent_start", (_event, ctx) => install(ctx));

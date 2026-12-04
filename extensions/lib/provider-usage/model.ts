@@ -1,4 +1,4 @@
-export type ProviderId = "codex" | `codex-${number}` | "antigravity" | "copilot" | "cursor" | `claude-${number}` | "muse";
+export type ProviderId = "codex" | `codex-${number}` | "antigravity" | `antigravity-${number}` | "copilot" | "cursor" | `claude-${number}` | "muse";
 export type QuotaWindow = { id: string; label: string; usedPercent: number; resetsAt?: number };
 export type QuotaGroup = { id: string; name: string; shortName: string; windows: QuotaWindow[]; asOf?: number };
 export type ResetCount = { kind: "known"; value: number } | { kind: "unknown" };
@@ -197,7 +197,7 @@ export function compactFooterRows(states: readonly ProviderState[], paint: Usage
   const accounts: string[] = [];
   const families = new Map<string[], string | undefined>();
   const append = (row: string[], name: string, render: (label: string) => string | undefined) => {
-    const numbered = /^(Codex|Claude) (\d+)$/.exec(name);
+    const numbered = /^(Codex|Claude|AG) (\d+)$/.exec(name);
     const family = numbered?.[1];
     const label = numbered && families.get(row) === family ? numbered[2] : name;
     const text = render(label);
@@ -254,11 +254,14 @@ export function compactFooterRows(states: readonly ProviderState[], paint: Usage
       continue;
     }
     const windows = state.value.groups.flatMap((g) => g.windows);
-    const name = state.id === "antigravity" ? "AG" : state.id === "codex" ? "Codex 1" : state.id.startsWith("codex-") ? state.name : state.value.groups[0]?.shortName ?? state.name;
+    const name = isAgy(state) ? agyName(state) : state.id === "codex" ? "Codex 1" : state.id.startsWith("codex-") ? state.name : state.value.groups[0]?.shortName ?? state.name;
     append(quota, name, (label) => chip(label, windows, stale));
   }
   return [quota.join("  "), accounts.join("  ")];
 }
+const isAgy = (state: ProviderState): boolean => state.id === "antigravity" || state.id.startsWith("antigravity-");
+// Numbered "AG n" names come from saved agy accounts; a single login stays "AG".
+const agyName = (state: ProviderState): string => state.name.startsWith("AG ") ? state.name : "AG";
 const shortNames: Partial<Record<ProviderId, string>> = { codex: "Codex 1", antigravity: "Antigravity", copilot: "Copilot", cursor: "Cursor", muse: "Muse" };
 const clockTime = (t: number): string => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 // Resets within a day show a time; later ones add the weekday and date.
@@ -284,7 +287,7 @@ export function usageTable(states: readonly ProviderState[], now = Date.now(), p
   };
   const lines = [`${"Provider".padEnd(NAME_WIDTH)}${"5h".padEnd(CELL_WIDTH)}${"Week".padEnd(CELL_WIDTH)}Resets / notes`];
   for (const state of states) {
-    const name = shortNames[state.id] ?? (state.id === "codex" || state.id.startsWith("codex-") ? state.name : claudeShort(state));
+    const name = isAgy(state) && agyName(state) !== "AG" ? state.name : shortNames[state.id] ?? (state.id === "codex" || state.id.startsWith("codex-") ? state.name : claudeShort(state));
     const status = state.error === "Claude usage refresh rate limited" ? paint("warn", "rate limited")
       : state.value && state.error ? paint("warn", "stale") : "";
     if (!state.value) {
@@ -308,7 +311,8 @@ export function usageTable(states: readonly ProviderState[], now = Date.now(), p
       const others = g.windows.filter((w) => w.id !== "5h" && w.id !== "week").map((w) => w.id === "auto" || w.id === "api"
         ? paint(levelOf(w.usedPercent), `${w.label} ${usageBar(w.usedPercent, 5)} ${pct(w.usedPercent)}`) : `${w.label} ${pct(w.usedPercent)}`).join("  ");
       const count = state.id === "codex" || state.id.startsWith("codex-") ? state.value.resetCredits?.available : undefined;
-      lines.push(row(multiple ? g.shortName : name, g.windows, [others, count?.kind === "known" ? `resets ${count.value}` : "", resets(g.windows), g.asOf === undefined ? "" : `as of ${clockTime(g.asOf)}`, status]));
+      const groupName = isAgy(state) && agyName(state) !== "AG" ? `${state.name} ${g.id === "third-party" ? "Cl/GPT" : "Gemini"}` : g.shortName;
+      lines.push(row(multiple ? groupName : name, g.windows, [others, count?.kind === "known" ? `resets ${count.value}` : "", resets(g.windows), g.asOf === undefined ? "" : `as of ${clockTime(g.asOf)}`, status]));
     }
   }
   return lines;

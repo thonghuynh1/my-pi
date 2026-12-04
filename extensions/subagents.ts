@@ -97,13 +97,16 @@ import {
 	childContextPolicy, followupReset, buildFollowupHandoff, isReusableChild,
 	type ChildConfig, type ChildReuse, type ChildContext, type ChildSessionPlan,
 } from "./lib/subagent-context.ts";
+import { openHerdrMirror } from "./lib/subagent-herdr-mirror.ts";
 
 /** SDK factory boundary; production uses the installed SDK, tests can supply local providers. */
 export interface SubagentSdk {
 	createServices: typeof createAgentSessionServices;
 	createSession: typeof createAgentSessionFromServices;
+	/** Optional live view of each child; production mirrors children into herdr terminals. */
+	openMirror?: typeof openHerdrMirror;
 }
-const defaultSdk: SubagentSdk = { createServices: createAgentSessionServices, createSession: createAgentSessionFromServices };
+const defaultSdk: SubagentSdk = { createServices: createAgentSessionServices, createSession: createAgentSessionFromServices, openMirror: openHerdrMirror };
 
 type SubagentType = "explore" | "shell" | "custom";
 type AgentSource = "user" | "project";
@@ -1565,6 +1568,8 @@ async function runSubagent(
 		});
 	};
 	if (checkpointControl) checkpointControl.flush = () => publishStatus(true);
+	const mirror = sdk.openMirror?.({ id: toolCallId, type: config.type, name: config.name, task: params.task, cwd });
+	const settleMirror = (details: SubagentDetails) => mirror?.finish(details) ?? details;
 
 	try {
 		const services = await sdk.createServices({
@@ -1687,6 +1692,7 @@ async function runSubagent(
 					const update = event.assistantMessageEvent as { type?: string; delta?: string };
 					if (update.type === "text_delta" && typeof update.delta === "string") {
 						streamingText += update.delta;
+						mirror?.text(update.delta);
 						const preview = streamingText.trim().slice(-1200) || "(thinking...)";
 						liveStatus.preview = preview;
 						publishStatus();
@@ -1710,6 +1716,7 @@ async function runSubagent(
 						if (reportToolsOnly(runtimeState)) activateReportOnly(!isReport);
 					}
 					toolCalls.push({ name: event.toolName, args: event.args });
+					mirror?.tool(event.toolName, event.args);
 					liveStatus.currentTool = event.toolName;
 					liveStatus.preview = `running ${event.toolName}`;
 					publishStatus();
@@ -1721,6 +1728,7 @@ async function runSubagent(
 				case "tool_execution_end": {
 					const last = [...toolCalls].reverse().find((call) => call.name === event.toolName && call.isError === undefined);
 					if (last) last.isError = event.isError;
+					mirror?.toolEnd(event.toolName, event.isError);
 					const text = extractToolResultText(event.result);
 					if (text && retainedToolOutputBytes < RETAINED_TOOL_OUTPUT_MAX_BYTES) {
 						const remainingBytes = RETAINED_TOOL_OUTPUT_MAX_BYTES - retainedToolOutputBytes;
@@ -1866,7 +1874,7 @@ ${prompt}` : prompt);
 		const parentOutput = formatPacketResultForParent(packetSelection, { mode: evidenceMode, ...packetFields }, output);
 		const failure = assistantFailureReason(finalMessages);
 		const runFailed = Boolean(context.compactionError) || termination === "timeout" || termination === "cancelled" || termination === "error" || Boolean(failure && !verificationReport) || Boolean(packetProjection.incomplete);
-		return {
+		return settleMirror({
 			type: config.type,
 			name: config.name,
 			...packetProjection,
@@ -1893,7 +1901,7 @@ ${prompt}` : prompt);
 				costUsd: liveStatus.cost,
 				modelId: liveStatus.model,
 			},
-		};
+		});
 	} catch (error) {
 		await session?.abort();
 		const message = error instanceof Error ? error.message : String(error);
@@ -1903,7 +1911,7 @@ ${prompt}` : prompt);
 		const { mode: evidenceMode, ...packetFields } = projectPacketResult(packetSelection, verificationReport, termination, effectiveLimits);
 		const packetProjection = { evidenceMode, ...packetFields };
 		const output = appendRetainedToolOutput({ assistantOutput: streamingText.trim(), toolOutputs: completedToolOutputs });
-		return {
+		return settleMirror({
 			type: config.type,
 			name: config.name,
 			...packetProjection,
@@ -1928,7 +1936,7 @@ ${prompt}` : prompt);
 				costUsd: liveStatus.cost,
 				modelId: liveStatus.model,
 			},
-		};
+		});
 	} finally {
 		try { if (durableDirectory) publishStatus(true); }
 		catch (error) { console.error(`[subagents] checkpoint failed for ${toolCallId}`, error); }

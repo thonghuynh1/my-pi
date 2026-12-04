@@ -26,6 +26,9 @@ where muse    # ~/.muse-herdr/muse.cmd must be listed first
 ```
 
 Muse sessions that are already running keep the old behavior until restarted.
+Install the shim before starting Pi: tstack copies its coordinator's PATH into every
+worker, so a Pi started before the install keeps launching the real `muse` until it is
+fully restarted (`/reload` keeps the old PATH).
 If a new Herdr terminal still finds the old `muse` first, quit and reopen Herdr App.
 
 Run the installer again after pulling changes. To remove it:

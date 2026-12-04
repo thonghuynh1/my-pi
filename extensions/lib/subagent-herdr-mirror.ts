@@ -48,6 +48,13 @@ export function summarizeArgs(args: unknown): string {
 	return line.length > SUMMARY_CHARS ? `${line.slice(0, SUMMARY_CHARS - 1)}…` : line;
 }
 
+// --no-notify: hc otherwise types a note into the parent Pi's input whenever the viewer
+// exits or reports error, which the parent reads as a message and acts on.
+// The label lets better-sidebar offer a close button on viewers only.
+export function viewerArgs(target: MirrorTarget, file: string, parentPid: number): string[] {
+	return ["run", "--bg", "--no-notify", "--label", "pi.subagent-view=1", "--name", mirrorName(target), "--cwd", target.cwd, "--", process.execPath, VIEWER, file, String(parentPid)];
+}
+
 function isAlive(pid: number): boolean {
 	try {
 		process.kill(pid, 0);
@@ -88,7 +95,7 @@ export function openHerdrMirror(target: MirrorTarget, env: NodeJS.ProcessEnv = p
 		mkdirSync(directory, { recursive: true });
 		sweepStaleLogs(directory);
 		write({ t: "start", type: target.type, name: target.name, task: target.task, cwd: target.cwd });
-		const child = spawn("hc", ["run", "--bg", "--name", mirrorName(target), "--cwd", target.cwd, "--", process.execPath, VIEWER, file, String(process.pid)], {
+		const child = spawn("hc", viewerArgs(target, file, process.pid), {
 			env,
 			stdio: "ignore",
 			windowsHide: true,

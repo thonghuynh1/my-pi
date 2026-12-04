@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { mirrorName, openHerdrMirror, summarizeArgs, type MirrorEvent } from "../lib/subagent-herdr-mirror.ts";
+import { mirrorName, openHerdrMirror, summarizeArgs, viewerArgs, type MirrorEvent } from "../lib/subagent-herdr-mirror.ts";
 
 const viewer = fileURLToPath(new URL("../lib/subagent-herdr-view.mjs", import.meta.url));
 
@@ -27,6 +27,14 @@ test("names are unique per child and valid hc names", () => {
 	];
 	assert.deepEqual(names.slice(0, 2), ["explore-sa-12", "shell-defgh"]);
 	for (const name of names) assert.match(name, valid);
+});
+
+test("viewer never notifies the parent Pi, so it cannot steer it", () => {
+	const args = viewerArgs({ id: "sa-1", type: "explore", name: "explore", task: "t", cwd: "C:/w" }, "C:/l.jsonl", 42);
+	const separator = args.indexOf("--");
+	assert.ok(args.slice(0, separator).includes("--no-notify"));
+	assert.equal(args[args.indexOf("--label") + 1], "pi.subagent-view=1", "sidebar shows its close button by this label");
+	assert.deepEqual(args.slice(-2), ["C:/l.jsonl", "42"]);
 });
 
 test("summarizes the argument people recognize", () => {

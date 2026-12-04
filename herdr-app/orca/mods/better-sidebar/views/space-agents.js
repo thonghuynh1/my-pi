@@ -10,6 +10,9 @@ import { RANK, kidStatus, duration, icon, agentLabel, statusMark } from "./agent
 export const INLINE_KEY = "better-sidebar.inline-agents";
 export const inlineAgents = () => shared(INLINE_KEY) ?? true;
 
+// Set by my-pi's subagent mirror on its viewer terminals.
+export const VIEW_LABEL = "pi.subagent-view";
+
 const urgent = (statuses) => statuses.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
 
 // Everything one render needs: top-level agents per space and every live terminal.
@@ -231,7 +234,19 @@ export class SpaceAgents {
       .child(div().flex_1().min_w(0).truncate().text_size(TEXT.small)
         .text_color(on || st === "blocked" ? t.foreground : t.muted)
         .child(k.name || k.template || k.program?.name || k.address))
+      .when(k.labels?.[VIEW_LABEL] === "1", (el) => el.child(this.closeViewButton(k, t)))
       .child(statusMark(t, st));
+  }
+
+  // Only on Pi subagent viewers: the subagent runs inside its parent Pi, so this
+  // closes just the view. A real sub-agent (muse, an hc run child) gets no button.
+  closeViewButton(k, t) {
+    return div().id(`sa-close-${k.address}`).flex_none().w(18).h(20).mr(2).flex().items_center().justify_center()
+      .text_color(t.dim).cursor_pointer()
+      .hover((s) => s.text_color(t.foreground))
+      .tooltip("Close this view (the subagent keeps running in Pi)")
+      .on_click((_e, cx) => { cx.stop_propagation(); run("terminal.kill", { terminal: k.address }); })
+      .child("×");
   }
 
   // One tree column: │ runs through, ├ runs through with an elbow, └ ends in one.

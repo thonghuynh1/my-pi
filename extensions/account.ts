@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { matchesKey, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import {
@@ -46,7 +46,7 @@ import {
   type ModelRef,
 } from "./lib/codex-accounts.ts";
 import { createCodexCloneProvider } from "./lib/codex-providers.ts";
-import { AGY_SWITCHED, agyAccountsSnapshot, lastKnownUsage, syncAgyAccounts, type AgyAccount, type AgyAccounts } from "./lib/agy-accounts.ts";
+import { agyAccountsSnapshot, forgetAgyAccount, lastKnownUsage, loadAgyAccounts, saveAgyAccounts, type AgyAccount, type AgyAccounts } from "./lib/agy-accounts.ts";
 import { TextPrompt, centerText, wrapInBox } from "./lib/picker-ui.ts";
 import { createCodexUsageReader } from "./lib/provider-usage/codex.ts";
 import { parseCodex } from "./lib/provider-usage/model.ts";
@@ -75,7 +75,7 @@ export type AccountAction =
   | { kind: "add" }
   | { kind: "claude-main" | "claude-login" | "claude-remove"; id: ClaudeProfileId }
   | { kind: "claude-add" }
-  | { kind: "agy-switch" | "agy-remove"; email: string }
+  | { kind: "agy-switch" | "agy-forget"; email: string }
   | { kind: "agy-add" };
 
 export interface AccountView {
@@ -85,7 +85,6 @@ export interface AccountView {
   sub?: ModelRef;
   duplicates: string[][];
   claudeDuplicates: string[][];
-  agyError?: string;
 }
 
 export function slotName(slot: CodexSlot, identity: CodexIdentity | undefined): string {
@@ -100,7 +99,6 @@ export function buildAccountView(input: {
   sub?: ModelRef;
   claude: { profile: ClaudeProfile; ready: boolean; identity?: ClaudeIdentity }[];
   agy?: AgyAccounts;
-  agyError?: string;
 }): AccountView {
   const rows: AccountRow[] = input.slots.map((slot) => ({
     kind: "codex",
@@ -121,7 +119,7 @@ export function buildAccountView(input: {
     rows.push({ kind: "agy-add" });
   }
   return {
-    rows, main: input.main, mainDefault: input.mainDefault, sub: input.sub, ...(input.agyError ? { agyError: input.agyError } : {}),
+    rows, main: input.main, mainDefault: input.mainDefault, sub: input.sub,
     duplicates: duplicateSlots(input.identities),
     claudeDuplicates: duplicateSlots(new Map(input.claude.map(({ profile, identity }) => [profile.name, identity]))),
   };
@@ -134,10 +132,10 @@ export function actionForKey(row: AccountRow, key: "enter" | "m" | "s" | "a" | "
   if (key === "a") return agySection ? { kind: "agy-add" } : claudeSection ? { kind: "claude-add" } : { kind: "add" };
   if (row.kind === "agy-add") return key === "enter" ? { kind: "agy-add" } : undefined;
   if (row.kind === "agy") {
-    // The signed-in login is saved again on every sync, so it cannot be removed.
+    // The signed-in account is re-added on the next usage read, so it cannot be forgotten.
     if (row.active) return undefined;
     if (key === "enter" || key === "m") return { kind: "agy-switch", email: row.account.email };
-    if (key === "x") return { kind: "agy-remove", email: row.account.email };
+    if (key === "x") return { kind: "agy-forget", email: row.account.email };
     return undefined;
   }
   if (row.kind === "codex-add") return key === "enter" ? { kind: "add" } : undefined;
@@ -274,7 +272,6 @@ export class AccountsModal implements Component {
     for (const group of this.view.duplicates) {
       lines.push("", t.fg("error", ` ⚠ ${group.join(" and ")} hold the same ChatGPT login; their token refreshes will log each other out. Remove one (x).`));
     }
-    if (this.view.agyError) lines.push("", t.fg("warning", ` agy accounts unavailable: ${this.view.agyError}`));
     for (const group of this.view.claudeDuplicates) {
       lines.push("", t.fg("error", ` ⚠ ${group.join(" and ")} share one Claude account and its usage. Press l on one to sign in again.`));
     }
@@ -289,7 +286,7 @@ export class AccountsModal implements Component {
     if (row.kind === "agy-add") return t.fg("accent", "+ Add agy account");
     if (row.kind === "agy") {
       const pad = (s: string, n: number) => s + " ".repeat(Math.max(1, n - visibleWidth(s)));
-      return `${pad(row.account.email, 34)}${pad(row.active ? t.fg("success", "[active]") : "", 10)}${t.fg("dim", agyUsageText(row.account))}`;
+      return `${pad(row.account.email, 34)}${pad(row.active ? t.fg("success", "[signed in]") : "", 13)}${t.fg("dim", agyUsageText(row.account))}`;
     }
     if (row.kind === "claude") {
       const detail = !row.ready ? "not logged in · press l" : row.identity?.email ?? "";
@@ -310,7 +307,7 @@ export class AccountsModal implements Component {
   private hint(): string {
     const row = this.view.rows[this.selected];
     if (row?.kind === "claude") return `Enter/m main · a add · l ${row.ready ? "sign in again" : "login"} · x remove · ↑/↓ move · Esc close`;
-    if (row?.kind === "agy") return row.active ? "Signed in to agy now · a add · ↑/↓ move · Esc close" : "Enter/m switch agy to this account · a add · x remove · ↑/↓ move · Esc close";
+    if (row?.kind === "agy") return row.active ? "Signed in to agy at the last usage read · a add · ↑/↓ move · Esc close" : "Enter/m sign agy in to this account · a add · x forget · ↑/↓ move · Esc close";
     if (row?.kind === "codex-add" || row?.kind === "claude-add" || row?.kind === "agy-add") return "Enter add account · ↑/↓ move · Esc close";
     return "Enter/m main · s subagents · a add · l login · r rename · x remove · u usage · Esc close";
   }
@@ -350,7 +347,7 @@ function registerAllSlots(pi: ExtensionAPI, models: readonly object[]): void {
   }
 }
 
-function buildView(ctx: ExtensionContext, agy?: { value?: AgyAccounts; error?: string }): AccountView {
+function buildView(ctx: ExtensionContext): AccountView {
   const paths = defaultCodexPaths();
   const slots = loadCodexSlots(paths.configFile);
   const profiles = claudeProfiles();
@@ -361,59 +358,32 @@ function buildView(ctx: ExtensionContext, agy?: { value?: AgyAccounts; error?: s
     mainDefault: readMainDefault(paths.settingsFile),
     sub: readSubagentDefault(paths.subagentModelsFile),
     claude: profiles.map((profile) => ({ profile, ready: isProfileReady(profile.configDir), identity: claudeIdentity(profile.configDir) })),
-    ...(agy?.value ? { agy: agy.value } : {}),
-    ...(agy?.error ? { agyError: agy.error } : {}),
+    agy: agyAccountsSnapshot(),
   });
 }
 
-// Opening the modal saves the signed-in agy login, so the first visit enrolls it.
-async function loadAgy(): Promise<{ value?: AgyAccounts; error?: string } | undefined> {
-  if (process.platform !== "win32") return undefined;
-  try {
-    return { value: await syncAgyAccounts() };
-  } catch (error) {
-    return { error: (error as Error).message };
-  }
-}
-
-async function switchAgy(pi: ExtensionAPI, ctx: ExtensionCommandContext, email: string): Promise<void> {
-  try {
-    await syncAgyAccounts({ op: "switch", email });
-  } catch (error) {
-    ctx.ui.notify(`Could not switch agy: ${(error as Error).message}`, "error");
+// Switching goes through agy's own sign-in: Pi opens agy in a new terminal
+// window and the user signs in there. Pi never touches agy's credentials.
+function openAgySignIn(ctx: ExtensionCommandContext, email: string | undefined): void {
+  const target = email ?? "the other Google account";
+  const steps = `In agy, type /logout, then /login, and sign in as ${target}. Pi shows its usage after the next read (within 5 minutes).`;
+  if (process.platform !== "win32") {
+    ctx.ui.notify(`Run agy in a terminal. ${steps}`, "info");
     return;
   }
-  pi.events?.emit(AGY_SWITCHED, email);
-  ctx.ui.notify(`agy now uses ${email}. New agy runs pick it up; restart any agy session that is already open.`, "info");
-}
-
-async function addAgy(pi: ExtensionAPI, ctx: ExtensionCommandContext, active: string | undefined): Promise<void> {
-  if (active) {
-    if (!(await ctx.ui.confirm("Sign agy out to add another account?", `${active} is saved first, so you can switch back to it at any time.`))) return;
-    try {
-      await syncAgyAccounts({ op: "signout", email: active });
-    } catch (error) {
-      ctx.ui.notify(`Could not sign agy out: ${(error as Error).message}`, "error");
-      return;
-    }
-    pi.events?.emit(AGY_SWITCHED, undefined);
-  }
-  ctx.ui.notify([
-    "Run agy in a terminal (no arguments) and sign in with the other Google account.",
-    "Then reopen /account; it saves the new login and lists both accounts.",
-    "Use this modal to switch. Avoid /logout inside agy, which may revoke the saved login.",
-  ].join("\n"), "info");
-}
-
-async function removeAgy(ctx: ExtensionCommandContext, email: string): Promise<void> {
-  if (!(await ctx.ui.confirm(`Remove ${email} from agy accounts?`, "Deletes the saved login copy from Credential Manager. To use it again, sign in to agy with it."))) return;
   try {
-    await syncAgyAccounts({ op: "remove", email });
+    const { file } = resolveLaunch({ command: "agy", args: [] });
+    spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/c", "start", "agy sign-in", file], { detached: true, stdio: "ignore" }).unref();
   } catch (error) {
-    ctx.ui.notify(`Could not remove ${email}: ${(error as Error).message}`, "error");
+    ctx.ui.notify(`Could not open agy: ${(error as Error).message}. Run agy in a terminal. ${steps}`, "warning");
     return;
   }
-  ctx.ui.notify(`Removed ${email}.`, "info");
+  ctx.ui.notify(`Opened agy in a new window. ${steps}`, "info");
+}
+
+async function forgetAgy(ctx: ExtensionCommandContext, email: string): Promise<void> {
+  if (!(await ctx.ui.confirm(`Forget ${email}?`, "Removes it and its last-seen usage from Pi's list. agy itself is not changed; signing in to it again brings it back."))) return;
+  saveAgyAccounts(forgetAgyAccount(loadAgyAccounts(), email));
 }
 
 async function assignRole(pi: ExtensionAPI, ctx: ExtensionCommandContext, role: "main" | "sub", provider: string): Promise<void> {
@@ -618,8 +588,7 @@ async function removeClaude(pi: ExtensionAPI, ctx: ExtensionCommandContext, id: 
 async function openModal(pi: ExtensionAPI, ctx: ExtensionCommandContext): Promise<void> {
   let selection = 0;
   for (;;) {
-    const agy = await loadAgy();
-    const view = buildView(ctx, agy);
+    const view = buildView(ctx);
     const loggedIn = view.rows.flatMap((r) => (r.kind === "codex" && r.identity ? [r.slot.provider] : []));
     refreshUsage(ctx, loggedIn, false);
     let modal: AccountsModal | undefined;
@@ -661,14 +630,13 @@ async function openModal(pi: ExtensionAPI, ctx: ExtensionCommandContext): Promis
         await addClaude(pi, ctx);
         return;
       case "agy-switch":
-        await switchAgy(pi, ctx, action.email);
-        continue;
-      case "agy-remove":
-        await removeAgy(ctx, action.email);
+        return openAgySignIn(ctx, action.email);
+      case "agy-forget":
+        await forgetAgy(ctx, action.email);
         selection = 0;
         continue;
       case "agy-add":
-        return addAgy(pi, ctx, agy?.value?.active);
+        return openAgySignIn(ctx, undefined);
     }
   }
 }
@@ -693,7 +661,7 @@ function statusText(ctx: ExtensionContext): string {
 function agyStatusLines(): string[] {
   const agy = agyAccountsSnapshot();
   if (agy.accounts.length === 0) return [];
-  return ["", "agy accounts:", ...agy.accounts.map((a) => `  ${a.email}${a.email === agy.active ? "  [active]" : ""}  ${agyUsageText(a)}`)];
+  return ["", "agy accounts:", ...agy.accounts.map((a) => `  ${a.email}${a.email === agy.active ? "  [signed in]" : ""}  ${agyUsageText(a)}`)];
 }
 
 export default function account(pi: ExtensionAPI): void {
@@ -725,7 +693,7 @@ export default function account(pi: ExtensionAPI): void {
   });
 
   managed.registerCommand("account", {
-    description: "Accounts modal: Codex accounts for main/subagents, Claude accounts for main, agy CLI account switch, usage",
+    description: "Accounts modal: Codex accounts for main/subagents, Claude accounts for main, agy CLI sign-in switch, usage",
     handler: async (args: string, ctx: ExtensionCommandContext) => {
       if (args.trim() === "status" || !ctx.hasUI || ctx.mode !== "tui") {
         ctx.ui.notify(statusText(ctx), "info");

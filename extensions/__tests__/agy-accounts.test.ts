@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { AccountsModal, actionForKey, agyUsageText, buildAccountView, type AccountRow } from "../account.ts";
 import {
-  lastKnownUsage, loadAgyAccounts, parseAgyAccounts, parseKeyringOutput, reconcileAgyAccounts, saveAgyAccounts,
-  withAgyAccountStates, withAgyUsage, type AgyAccounts,
+  agyLogEmail, forgetAgyAccount, lastKnownUsage, loadAgyAccounts, parseAgyAccounts, saveAgyAccounts,
+  withAgyAccountStates, withAgyRead, type AgyAccounts,
 } from "../lib/agy-accounts.ts";
 import { compactFooterRows, usageTable, type ProviderState, type UsageMetric } from "../lib/provider-usage/model.ts";
-import { providerReaders } from "../lib/provider-usage/readers.ts";
+import { providerReaders, type ProcessRequest } from "../lib/provider-usage/readers.ts";
 
 const NOW = Date.parse("2026-12-04T12:00:00Z");
 const metric = (five: number, week: number, fiveReset = NOW + 3_600_000): UsageMetric => ({ kind: "quota", groups: [
@@ -20,12 +20,12 @@ const metric = (five: number, week: number, fiveReset = NOW + 3_600_000): UsageM
 ] });
 const live: ProviderState = { id: "antigravity", name: "Antigravity", status: "available", value: metric(10, 20) };
 
-test("reconcile keeps saved order, drops deleted logins, appends new ones, and tracks the keyring's active login", () => {
-  const config: AgyAccounts = { active: "a@x", accounts: [{ email: "b@x", usage: { at: 1, value: metric(1, 2) } }, { email: "a@x" }, { email: "gone@x" }] };
-  assert.deepEqual(reconcileAgyAccounts(config, { active: "c@x", saved: ["a@x", "b@x", "c@x"] }), {
-    active: "c@x", accounts: [{ email: "b@x", usage: { at: 1, value: metric(1, 2) } }, { email: "a@x" }, { email: "c@x" }],
-  });
-  assert.deepEqual(reconcileAgyAccounts(config, { saved: ["a@x"] }), { accounts: [{ email: "a@x" }] });
+test("each attributed read enrolls new accounts at the end and marks the account signed in", () => {
+  const config: AgyAccounts = { active: "a@x", accounts: [{ email: "a@x" }, { email: "b@x", usage: { at: 1, value: metric(1, 2) } }] };
+  assert.deepEqual(withAgyRead(config, "b@x", metric(3, 4), 9), { active: "b@x", accounts: [{ email: "a@x" }, { email: "b@x", usage: { at: 9, value: metric(3, 4) } }] });
+  assert.deepEqual(withAgyRead(config, "c@x", metric(5, 6), 9).accounts.map((a) => a.email), ["a@x", "b@x", "c@x"]);
+  assert.deepEqual(forgetAgyAccount(config, "b@x"), { active: "a@x", accounts: [{ email: "a@x" }] });
+  assert.deepEqual(forgetAgyAccount(config, "a@x"), { accounts: [config.accounts[1]] });
 });
 
 test("config file round-trips and tolerates corrupt or foreign content", () => {
@@ -33,7 +33,7 @@ test("config file round-trips and tolerates corrupt or foreign content", () => {
   try {
     const file = path.join(dir, "agy-accounts.json");
     assert.deepEqual(loadAgyAccounts(file), { accounts: [] });
-    const value = withAgyUsage({ active: "a@x", accounts: [{ email: "a@x" }, { email: "b@x" }] }, "a@x", metric(5, 6), 42);
+    const value = withAgyRead({ accounts: [{ email: "b@x" }] }, "a@x", metric(5, 6), 42);
     saveAgyAccounts(value, file);
     assert.deepEqual(loadAgyAccounts(file), value);
     assert.deepEqual(parseAgyAccounts({ accounts: [{ email: "a@x", usage: { at: "x", value: {} } }, { email: "a@x" }, 7, { email: "" }] }), { accounts: [{ email: "a@x" }] });
@@ -41,10 +41,9 @@ test("config file round-trips and tolerates corrupt or foreign content", () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("keyring output accepts PowerShell's single-value and empty shapes", () => {
-  assert.deepEqual(parseKeyringOutput('{"active":"a@x","saved":"a@x"}'), { active: "a@x", saved: ["a@x"] });
-  assert.deepEqual(parseKeyringOutput('{"active":null,"saved":["b@x","a@x"]}'), { saved: ["a@x", "b@x"] });
-  assert.throws(() => parseKeyringOutput("not json"));
+test("the signed-in email comes from the last auth line agy logs for the run", () => {
+  assert.equal(agyLogEmail("I1204 x.go:1] applyAuthResult: email=Old@X.com, authMethod=consumer\nI1204 applyAuthResult: email=new@x.com, authMethod=consumer"), "new@x.com");
+  assert.equal(agyLogEmail("Print mode: not authenticated"), undefined);
 });
 
 test("last-known usage treats windows past their reset as empty", () => {
@@ -69,7 +68,7 @@ test("footer shows every saved agy account from usage recorded under its own ema
   assert.equal(compactFooterRows([live])[0], "AG ▰▱▱▱▱▱▱ 10%/20%");
   const twoGroups: UsageMetric = { kind: "quota", groups: [...(metric(1, 2) as Extract<UsageMetric, { kind: "quota" }>).groups,
     { id: "third-party", name: "Claude and GPT models", shortName: "AG Claude/GPT", windows: [{ id: "5h", label: "5h", usedPercent: 0 }] }] };
-  const table = usageTable(withAgyAccountStates(states, withAgyUsage(config, "b@x", twoGroups, NOW), NOW), NOW);
+  const table = usageTable(withAgyAccountStates(states, withAgyRead(config, "b@x", twoGroups, NOW), NOW), NOW);
   assert.ok(table.some((line) => line.startsWith("AG 2 Gemini")) && table.some((line) => line.startsWith("AG 2 Cl/GPT ")));
 });
 
@@ -78,14 +77,14 @@ test("an active login missing from the saved list keeps its live chip first", ()
   assert.deepEqual(composed.map((s) => s.name), ["Antigravity", "AG 1", "AG 2"]);
 });
 
-test("accounts modal: Enter switches agy to a saved account; the active login cannot be switched to or removed", () => {
+test("accounts modal: Enter opens agy sign-in for another account; the signed-in one cannot be forgotten", () => {
   const view = buildAccountView({ slots: [], identities: new Map(), claude: [],
     agy: { active: "a@x", accounts: [{ email: "a@x" }, { email: "b@x", usage: { at: NOW, value: metric(10, 20) } }] } });
   const agyRows = view.rows.filter((r) => r.kind === "agy" || r.kind === "agy-add");
   assert.deepEqual(agyRows.map((r) => r.kind === "agy" ? [r.account.email, r.active] : r.kind), [["a@x", true], ["b@x", false], "agy-add"]);
   const [active, other, add] = agyRows as AccountRow[];
   assert.deepEqual(actionForKey(other, "enter"), { kind: "agy-switch", email: "b@x" });
-  assert.deepEqual(actionForKey(other, "x"), { kind: "agy-remove", email: "b@x" });
+  assert.deepEqual(actionForKey(other, "x"), { kind: "agy-forget", email: "b@x" });
   assert.equal(actionForKey(active, "enter"), undefined);
   assert.equal(actionForKey(active, "x"), undefined);
   assert.deepEqual(actionForKey(active, "a"), { kind: "agy-add" });
@@ -97,14 +96,22 @@ test("accounts modal: Enter switches agy to a saved account; the active login ca
   assert.match(lines, /b@x/);
 });
 
-test("the agy reader reports each live read without letting a failed report fail the read", async () => {
-  const seen: UsageMetric[] = [];
+test("the agy reader attributes each read by the email in its private agy log, then deletes the log", async () => {
+  const seen: [string, UsageMetric][] = [];
+  const requests: ProcessRequest[] = [];
   const agy = { status: "SUCCESS", command: { name: "usage", data: { groups: [{ name: "Gemini Models", buckets: [{ window: "5h", remaining_fraction: 0.5 }] }] } } };
-  const run = async () => agy;
-  const reader = (begin: () => Promise<(value: UsageMetric) => Promise<void>>) => providerReaders(run, async () => ({}), async () => ({}), [], { agyUsage: begin }).find((r) => r.id === "antigravity")!;
-  const value = await reader(async () => async (v) => { seen.push(v); }).read(new AbortController().signal);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(seen, [value]);
-  assert.deepEqual(await reader(async () => { throw new Error("keyring down"); }).read(new AbortController().signal), value);
-  assert.deepEqual(await reader(async () => async () => { throw new Error("write failed"); }).read(new AbortController().signal), value);
+  const run = async (request: ProcessRequest) => {
+    requests.push(request);
+    const log = request.args[request.args.indexOf("--log-file") + 1];
+    writeFileSync(log, "applyAuthResult: email=B@x.com, authMethod=consumer\n");
+    return agy;
+  };
+  const reader = (report: (email: string, value: UsageMetric) => Promise<void>) =>
+    providerReaders(run, async () => ({}), async () => ({}), [], { agyUsage: report }).find((r) => r.id === "antigravity")!;
+  const value = await reader(async (email, v) => { seen.push([email, v]); }).read(new AbortController().signal);
+  assert.deepEqual(seen, [["b@x.com", value]]);
+  const log = requests[0].args.at(-1)!;
+  assert.deepEqual(requests[0].args.slice(0, 5), ["-p", "/usage", "--output-format", "json", "--log-file"]);
+  assert.equal(existsSync(log), false);
+  assert.deepEqual(await reader(async () => { throw new Error("write failed"); }).read(new AbortController().signal), value);
 });

@@ -1,5 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { usageScope, type UsageScope, type ScopeDependencies } from "./scope.ts";
@@ -8,6 +11,7 @@ import { createCodexUsageReader } from "./codex.ts";
 import { createCodexResetAccess, type CodexProviderId, type CodexResetTarget, type AccountBinding, type ResetAttempt, type ResetCredit, type ResetOutcome } from "./codex-reset.ts";
 import { ClaudeUsageError, readClaudeUsageAt } from "./claude.ts";
 import { claudeProfiles, type ClaudeProfile } from "../claude-profiles.ts";
+import { agyLogEmail } from "../agy-accounts.ts";
 import { BUILTIN_CODEX, defaultCodexPaths, slotIdentity, type CodexSlot } from "../codex-accounts.ts";
 import { parseAntigravity, parseClaude, parseCodex, parseCopilot, parseCursor, parseMuse, type ProviderId, type UsageMetric } from "./model.ts";
 
@@ -21,8 +25,8 @@ export type ClaudeUsageAtReader = (run: ProcessRunner, signal: AbortSignal, conf
 export interface ProviderReaderOptions extends ScopeDependencies {
   codexSlots?: readonly CodexSlot[];
   codexFetch?: typeof globalThis.fetch;
-  // Started before each live agy read and committed with its result; failures never fail the read.
-  agyUsage?: () => Promise<(value: UsageMetric) => Promise<void>>;
+  // Receives each live agy read with the email agy logged for that run; failures never fail the read.
+  agyUsage?: (email: string, value: UsageMetric) => Promise<void>;
 }
 export type ProviderReaderBundle = {
   readers: ProviderReader[];
@@ -86,9 +90,21 @@ export function providerReaderBundle(run: ProcessRunner = runProcess, cursorRead
   const readers: ProviderReader[] = [
     ...codexReaders,
     { id: "antigravity", scope: usageScope("antigravity", undefined, scopeDependencies), name: "Antigravity", read: async (signal) => {
-      const commit = scopeDependencies.agyUsage?.().catch(() => undefined);
-      const value = parseAntigravity(await run({ command: "agy", args: ["-p", "/usage", "--output-format", "json"] }, signal));
-      void commit?.then((record) => record?.(value)).catch(() => {});
+      const report = scopeDependencies.agyUsage;
+      const logFile = report ? path.join(tmpdir(), `pi-agy-usage-${process.pid}-${randomUUID()}.log`) : undefined;
+      let raw: unknown;
+      let log = "";
+      try {
+        raw = await run({ command: "agy", args: ["-p", "/usage", "--output-format", "json", ...(logFile ? ["--log-file", logFile] : [])] }, signal);
+      } finally {
+        if (logFile) {
+          log = await readFile(logFile, "utf8").catch(() => "");
+          await rm(logFile, { force: true }).catch(() => {});
+        }
+      }
+      const value = parseAntigravity(raw);
+      const email = agyLogEmail(log);
+      if (report && email) void report(email, value).catch(() => {});
       return value;
     } },
     { id: "copilot", scope: usageScope("copilot", undefined, scopeDependencies), name: "GitHub Copilot", experimental: true, read: async (signal) => parseCopilot(await run({ command: "gh", args: ["api", "/copilot_internal/user", "--jq", COPILOT_FIELDS] }, signal)) },

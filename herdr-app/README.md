@@ -35,6 +35,17 @@ switching your window. `--home <path>` overrides the Herdr configuration directo
 for installation; activation still targets the running Herdr app, so omit
 `--activate` for a staging directory.
 
+### Show Muse as an agent on Windows
+
+Muse runs as a plain terminal in Herdr App unless its `muse` command goes through
+the status shim. Install it once per computer:
+
+```sh
+node herdr-app/muse-shim/install.mjs
+```
+
+See [`muse-shim/README.md`](muse-shim/README.md) for how it works, removal, and limits.
+
 ### Enable session resume on Windows
 
 The main installer only copies `session-bridge/session-bridge.ps1`; it deliberately

@@ -89,15 +89,14 @@ export function spacesFor(row, rows, sp, ps, machine) {
 }
 // Session resume registry: one row per agent turns a recorded session
 // (resume.* terminal labels, written by the session-bridge hooks) back into
-// the shell line that reopens it. Ids are flag-safe; paths are quoted.
+// the shell line that reopens it. Pi has no row: herdr-core resumes it itself.
 export const RESUME_AGENTS = {
-  pi: { name: "Pi", line: s => `pi --session "${s}"` },
   claude: { name: "Claude", line: s => `claude --resume ${s}` },
   codex: { name: "Codex", line: s => `codex resume ${s}` },
   copilot: { name: "Copilot", line: s => `copilot --resume=${s}` },
   cursor: { name: "Cursor", line: s => `cursor-agent --resume ${s}` },
   opencode: { name: "OpenCode", line: s => `opencode --session ${s}` },
-  antigravity: { name: "Antigravity", line: s => `agy --conversation ${s}` },
+  agy: { name: "Antigravity", line: s => `agy --conversation ${s}` },
   gemini: { name: "Gemini", line: s => `gemini --resume ${s}` },
 };
 export function resumeCommand(app, session) {

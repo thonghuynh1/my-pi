@@ -104,19 +104,20 @@ test('real Git lists unopened worktrees from common dir and reports dirty/untrac
 });
 
 test('resume registry turns recorded sessions into exact agent commands', () => {
-  assert.equal(resumeCommand('pi','C:\\s\\a b.jsonl'),'pi --session "C:\\s\\a b.jsonl"');
+  assert.equal(resumeCommand('pi','C:\\s\\a b.jsonl'),null,'herdr-core resumes Pi itself');
   assert.equal(resumeCommand('claude','abc-123'),'claude --resume abc-123');
   assert.equal(resumeCommand('codex','abc-123'),'codex resume abc-123');
   assert.equal(resumeCommand('copilot','abc-123'),'copilot --resume=abc-123');
   assert.equal(resumeCommand('cursor','abc-123'),'cursor-agent --resume abc-123');
   assert.equal(resumeCommand('opencode','ses_1'),'opencode --session ses_1');
+  assert.equal(resumeCommand('agy','b5407f5d-333c'),'agy --conversation b5407f5d-333c');
   assert.equal(resumeCommand('unknown-agent','x'),null);
-  assert.equal(resumeCommand('pi',''),null);
+  assert.equal(resumeCommand('claude',''),null);
 });
 
 test('resumable panes are labelled shells, never live agents or mod panes', () => {
   const terminals=[
-    {address:'t1',labels:{'resume.app':'pi','resume.session':'/s/a.jsonl','resume.kind':'path'}},
+    {address:'t1',labels:{'resume.app':'agy','resume.session':'conv-1','resume.kind':'id'}},
     {address:'t2',labels:{'resume.app':'claude','resume.session':'id-2','resume.kind':'id'}},
     {address:'t3',labels:{}},
     {address:'t4',labels:{'resume.app':'mystery','resume.session':'x','resume.kind':'id'}},
@@ -129,6 +130,6 @@ test('resumable panes are labelled shells, never live agents or mod panes', () =
     {pane:'p5',terminal:null,tab:'tab2',mod:'files'},
   ];
   assert.deepEqual(resumablePanes(panes,terminals),[
-    {pane:'p1',terminal:'t1',tab:'tab1',app:'pi',session:'/s/a.jsonl',kind:'path'},
+    {pane:'p1',terminal:'t1',tab:'tab1',app:'agy',session:'conv-1',kind:'id'},
   ]);
 });

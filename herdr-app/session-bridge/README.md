@@ -1,20 +1,21 @@
 # Session bridge: resume agent conversations after a reboot
 
-herdr-core restores a lost terminal as a plain shell and never re-runs the
-original command (by design in core 0.1.21). The old herdr TUI resumed agent
-conversations because each agent integration reported its session id per
-pane. This bridge re-creates that data path for herdr-app.
+herdr-core restores a lost terminal in place. Since core 0.1.23 an agent that
+announces its own resume command over OSC 7577 comes back by itself; Pi does
+this, so the bridge leaves Pi alone. Every other agent returns as a plain
+shell. The old herdr TUI resumed those because each agent integration reported
+its session id per pane. This bridge re-creates that data path for herdr-app.
 
 **Everything is one file: `session-bridge.ps1`.** It dispatches on how it
 was invoked:
 
 | Invocation | Mode |
 |---|---|
-| Dot-sourced from `$PROFILE` | Wraps `codex`, `copilot`, and `cursor-agent` so the env bridge (`HERDR_*`) exists only inside those agent processes; the shell keeps a clean herdr-core environment |
-| `session-bridge.ps1 pane report-agent-session …` (as `HERDR_BIN_PATH`) | Translates Herdr's Codex/Copilot/Cursor hook calls into `hc label` |
+| Dot-sourced from `$PROFILE` | Wraps `codex`, `copilot`, `cursor-agent`, and `agy` so the env bridge (`HERDR_*`) exists only inside those agent processes; the shell keeps a clean herdr-core environment |
+| `session-bridge.ps1 pane report-agent-session …` (as `HERDR_BIN_PATH`) | Translates Herdr's Codex/Copilot/Cursor/Antigravity hook calls into `hc label`. Herdr's hooks run it under Windows PowerShell 5.1, so the file must parse there |
 | `session-bridge.ps1 claude-hook` | Claude Code SessionStart recorder (stdin JSON; ignores `sdk-*` entrypoints so model-backend subprocesses cannot hijack the slot) |
-| `session-bridge.ps1 record <app> <session> <kind>` | Generic label writer used by the generated Pi/OpenCode stubs |
-| `session-bridge.ps1 -Install` | Generates the stubs, wires the Claude hook and the profile line |
+| `session-bridge.ps1 record <app> <session> <kind>` | Generic label writer used by the generated OpenCode stub |
+| `session-bridge.ps1 -Install` | Generates the OpenCode stub, removes the retired Pi stub, wires the Claude hook and the profile line |
 | `session-bridge.ps1 cleanup [-DryRun] [-LiveDays n]` | Prunes dead or stale resume labels and caps the Claude debug log |
 
 While an agent runs, its session identity lands on the terminal as labels:
@@ -45,15 +46,16 @@ left alone.
 
 | Agent | Recorder | Resume line (in `mods/project-spaces/data.js`) |
 |---|---|---|
-| Pi | Generated extension in `~/.pi/agent/extensions/` (calls `record`) | `pi --session "<path>"` |
+| Pi | None: herdr-core resumes it natively (OSC 7577) | None |
 | Claude Code | `claude-hook` mode via `~/.claude/settings.json` | `claude --resume <id>` |
 | Codex, Copilot, Cursor | Herdr's own PowerShell hooks via the shim mode | `codex resume`, `copilot --resume=`, `cursor-agent --resume` |
+| Antigravity (`agy`) | Herdr's own `PreInvocation` hook in `~/.gemini/config/hooks.json` via the shim mode; only an `agy` typed at the shell is wrapped, so background `agy -p` runs never claim the pane | `agy --conversation <id>` |
 | OpenCode | Generated plugin in `~/.config/opencode/plugins/` (calls `record`) | `opencode --session <id>` |
-| Antigravity, Gemini | No recorder yet (no verified hook surface) | Registered in the mod's table |
+| Gemini | No recorder yet (no verified hook surface) | Registered in the mod's table |
 
-Pi and OpenCode still need a file inside their own runtime directories,
-because that is the only code those programs load. They are generated stubs
-that only shell out to this script. Never edit them by hand; regenerate with
+OpenCode still needs a file inside its own runtime directory, because that
+is the only code it loads. It is a generated stub that only shells out to
+this script. Never edit them by hand; regenerate with
 `-Install`.
 
 ## Install on a machine
@@ -78,10 +80,12 @@ If step 1 used `--home <path>`, run the script from that Herdr home instead
 of `~/.config/herdr-app`. Omit `--activate` in step 1 if you do not want the
 running window switched to the layout immediately.
 
-`-Install` writes the Pi and OpenCode stubs, points Claude's SessionStart
-hook in `~/.claude/settings.json` at the script, and reduces the PowerShell
-profile to a single dot-source line. Recorders activate at each agent's next
-launch. Running Pi sessions need a restart or `/reload` to pick up the stub.
+`-Install` writes the OpenCode stub, deletes the Pi stub an older install
+left in `~/.pi/agent/extensions/`, points Claude's SessionStart hook in
+`~/.claude/settings.json` at the script, and reduces the PowerShell profile
+to a single dot-source line. Recorders activate at each agent's next launch.
+The `agy` and Codex wrappers need a new shell. Running Pi sessions keep the
+old stub until a restart or `/reload`.
 
 ### Verify the installation
 

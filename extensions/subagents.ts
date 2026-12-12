@@ -1170,37 +1170,6 @@ export function inheritExtensionProviders(parent: ExtensionContext["modelRegistr
 	}
 }
 
-// pi-claude-bridge maps each system prompt to its parts (context files,
-// skills, appended instructions) from its before_agent_start/turn_start hooks.
-// Child sessions run no extensions, so record the child's prompt in the
-// bridge's shared registry ourselves; otherwise claude-bridge turns fail with
-// "prompt-capture: no capture for this system prompt".
-const BRIDGE_PROMPT_CAPTURES = Symbol.for("claude-bridge:promptCaptures");
-type PromptOptions = {
-	customPrompt?: string;
-	appendSystemPrompt?: string;
-	contextFiles?: { path: string; content: string }[];
-	skills?: unknown[];
-	sections?: Record<string, string>;
-	selectedTools?: string[];
-};
-export function recordBridgePromptCapture(session: { systemPrompt: string }, source: string): void {
-	const captures = (globalThis as Record<symbol, { record?: (prompt: string, input: unknown, source?: string) => void } | undefined>)[BRIDGE_PROMPT_CAPTURES];
-	if (typeof captures?.record !== "function" || !session.systemPrompt) return;
-	// AgentSession keeps the options it rendered the prompt from privately; they
-	// are the exact inputs the bridge's hooks would have received.
-	const internals = session as unknown as { _runSystemPromptOptions?: PromptOptions; _baseSystemPromptOptions?: PromptOptions };
-	const options = internals._runSystemPromptOptions ?? internals._baseSystemPromptOptions;
-	const hasRead = !options?.selectedTools || options.selectedTools.includes("read");
-	captures.record(session.systemPrompt, {
-		custom: options?.customPrompt,
-		append: options?.appendSystemPrompt,
-		contextFiles: options?.contextFiles ?? [],
-		skills: hasRead ? options?.skills ?? [] : [],
-		sections: options?.sections,
-	}, `subagent:${source}`);
-}
-
 export function selectSubagentModel(
 	requestedModel: string | undefined,
 	inheritedModel: ExtensionContext["model"],
@@ -1675,9 +1644,7 @@ async function runSubagent(
 			context.window = resolvedModel.contextWindow;
 			context.budget = nextPolicy.budget;
 			publishStatus();
-			recordBridgePromptCapture(nextSession, "session");
 			unsubscribeSession = nextSession.subscribe((event) => {
-				if (event.type === "agent_start" || event.type === "turn_start") recordBridgePromptCapture(nextSession, event.type);
 				switch (event.type) {
 				case "agent_start": {
 					liveStatus.preview = "agent session started";

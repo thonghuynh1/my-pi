@@ -4,10 +4,12 @@ Issues and PRDs for this repo live as markdown files in `.scratch/`.
 
 ## Conventions
 
-- One feature per directory: `.scratch/<feature-slug>/`
-- The PRD is `.scratch/<feature-slug>/PRD.md`
-- Implementation issues are `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01`
-- Triage state is recorded as a `Status:` line near the top of each issue file (see `triage-labels.md` for the role strings)
+- One feature per directory: `.scratch/<feature-slug>/` with a short `CONTEXT.md` (`type: feature-flow`) at the root.
+- **Root files only:** `CONTEXT.md`, `brief.md`, `grounding.md`, `ledger.md`, `map.md`, `journal.md` (plus `plan.md`, `verification.md`, `coverage-ledger.md`, and `tasks/` for non-map features).
+- **Per-slice folder (wayfinder/trek):** `.scratch/<feature-slug>/slices/s<NN>-<ticket-slug>/` holds `plan.md`, `verification-plan.md`, `coverage-ledger.md`, `tasks/<NN>-<slug>.md`, `verification.md`, and `feedback.md`. Always use `tasks/` (never `issues/`).
+- **Quarantine folders:** put handoffs and side-reports in `handoffs/`, ad-hoc probe scripts/fixtures/screenshots in `probes/`, and raw verification run logs in `.verification-evidence/<feature-slug>/s<NN>-<run>/`. Never drop loose scripts, logs, or reports at the feature root.
+- Implementation tasks are numbered from `01`. Each has `step: <key>` in its frontmatter and belongs to exactly one plan step.
+- Triage state is recorded as a `Status:` line near the top of each task file (see `triage-labels.md` for the role strings)
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
 
 ## When a skill says "publish to the issue tracker"

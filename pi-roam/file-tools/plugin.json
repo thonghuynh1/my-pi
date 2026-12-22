@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "tp.file-tools",
+	"version": "0.1.0",
+	"title": "File tools",
+	"description": "A right-click in the Files tree edits a file in place (Ctrl+S saves, never over a change made meanwhile), inserts a file or folder into the chat, or copies its path.",
+	"requires": ["pi.files", "pi.sessions", "pi.transcript"]
+}

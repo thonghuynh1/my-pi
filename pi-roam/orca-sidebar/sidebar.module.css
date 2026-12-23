@@ -1,33 +1,10 @@
 /* The Orca look. The coding app's sidebar and drawer are reached by their data attributes (its classes are its own):
- * should one change, that part falls back to the stock look. The colours are Nord's, set as Elanor's tokens on the
- * sidebar alone, so the rest of the page keeps the person's theme. */
+ * should one change, that part falls back to the stock look. The colours
+ * are the theme's own (Elanor's tokens), so the sidebar matches the rest of the page, light or dark. */
 
 :is([data-coding-sidebar], [data-coding-drawer-kept]) {
-	--orca-raised: #3b4252;
-	--orca-selected: #434c5e;
-	--orca-dim: #a3adbf;
-	--semantic-color-background-canvas: #2e3440;
-	--semantic-color-background-surface: #2e3440;
-	--semantic-color-background-fill-ghost-hover: var(--orca-raised);
-	--semantic-color-background-fill-ghost-active: var(--orca-selected);
-	--semantic-color-background-fill-ghost-neutral-hover: var(--orca-raised);
-	--semantic-color-background-fill-ghost-neutral-active: var(--orca-selected);
-	--semantic-color-border-primary: #667086;
-	--semantic-color-border-secondary: #434c5e;
-	--semantic-color-text-primary: #e5e9f0;
-	--semantic-color-text-secondary: #d8dee9;
-	--semantic-color-text-negative: #e08a92;
-	--semantic-color-text-information: #a3be8c;
-	--semantic-color-text-link: #88c0d0;
-	--semantic-color-icon-primary: #88c0d0;
-	--semantic-color-icon-secondary: var(--orca-dim);
-	--semantic-color-icon-negative: #e08a92;
-	--semantic-color-icon-information: #a3be8c;
-	--semantic-color-focus-ring: #88c0d0;
-	--semantic-color-focus-halo: #88c0d0aa;
-	color-scheme: dark;
-	background: #2e3440;
-	color: #d8dee9;
+	--orca-raised: var(--semantic-color-background-fill-ghost-neutral-hover);
+	--orca-dim: var(--semantic-color-text-secondary);
 }
 
 /* Herdr's width until the person drags the edge. */
@@ -71,7 +48,7 @@
 }
 
 .brandLink > svg {
-	color: #88c0d0;
+	color: var(--semantic-color-text-primary);
 }
 
 .inboxPlace {
@@ -96,7 +73,7 @@
 }
 
 .square[data-orca-things="all"] {
-	color: #88c0d0;
+	color: var(--semantic-color-text-primary);
 }
 
 /* The header's lines (New, Search, Inbox, Archive) fill their width: a label, then its count or chevron at the end. */
@@ -121,8 +98,8 @@
 .badge {
 	padding: 0 6px;
 	border-radius: 5px;
-	background: #ebcb8b26;
-	color: #ebcb8b;
+	background: var(--semantic-color-background-fill-secondary-warning);
+	color: var(--semantic-color-text-on-secondary-fill-warning);
 	font-size: 11px;
 	font-weight: 600;
 }
@@ -195,7 +172,7 @@ button.archivedText {
 .archivedText:focus-visible,
 .needs:focus-visible,
 .brandLink:focus-visible {
-	outline: 2px solid #88c0d0;
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
 	outline-offset: 1px;
 	border-radius: 4px;
 }
@@ -236,37 +213,31 @@ button.archivedText {
 
 /* ── Rows ── */
 
+/* Tints of the logo's colours. */
 .tile {
+	--orca-tile: var(--semantic-color-logo-symbol-1);
 	display: grid;
 	place-items: center;
 	inline-size: 18px;
 	block-size: 18px;
 	border-radius: 5px;
-	background: #88c0d0;
-	color: #20242c;
+	background: color-mix(in oklab, var(--orca-tile) 28%, var(--semantic-color-background-canvas));
+	color: var(--semantic-color-text-primary);
 	font:
 		700 10.5px / 1 system-ui,
 		sans-serif;
 }
 
 .tile[data-orca-tile="1"] {
-	background: #ebcb8b;
+	--orca-tile: var(--semantic-color-logo-symbol-2);
 }
 
 .tile[data-orca-tile="2"] {
-	background: #81a1c1;
+	--orca-tile: var(--semantic-color-logo-symbol-3);
 }
 
 .tile[data-orca-tile="3"] {
-	background: #c3a0bd;
-}
-
-.tile[data-orca-tile="4"] {
-	background: #a3be8c;
-}
-
-.tile[data-orca-tile="5"] {
-	background: #e08a92;
+	--orca-tile: var(--semantic-color-logo-symbol-4);
 }
 
 @media (width >= 48rem) {
@@ -318,7 +289,7 @@ button.archivedText {
 	> [data-coding-row]
 	[data-coding-row-name]::before {
 	margin-inline-end: 8px;
-	color: #88c0d0;
+	color: var(--semantic-color-icon-secondary);
 	content: "π" / "";
 	font-weight: 700;
 }
@@ -330,8 +301,8 @@ button.archivedText {
 	content: var(--orca-needs, none);
 	padding: 1px 6px;
 	border-radius: 5px;
-	background: #ebcb8b26;
-	color: #ebcb8b;
+	background: var(--semantic-color-background-fill-secondary-warning);
+	color: var(--semantic-color-text-on-secondary-fill-warning);
 	font-size: 10.5px;
 	font-weight: 600;
 }
@@ -390,8 +361,8 @@ button.archivedText {
 [data-coding-rail] [data-session-mark="working"]::after {
 	inline-size: 12px;
 	block-size: 12px;
-	border: 2px solid #81a1c155;
-	border-block-start-color: #81a1c1;
+	border: 2px solid var(--semantic-color-border-secondary);
+	border-block-start-color: var(--semantic-color-icon-primary);
 	border-radius: 50%;
 	content: "";
 	animation: orca-spin 0.9s linear infinite;
@@ -456,7 +427,7 @@ button.archivedText {
 	padding: 2px 0;
 	border: 0;
 	background: none;
-	color: #ebcb8b;
+	color: var(--semantic-color-text-warning);
 	font: inherit;
 	font-weight: 600;
 	cursor: pointer;
@@ -478,5 +449,5 @@ button.archivedText {
 	inline-size: 7px;
 	block-size: 7px;
 	border-radius: 50%;
-	background: #ebcb8b;
+	background: var(--semantic-color-icon-warning);
 }

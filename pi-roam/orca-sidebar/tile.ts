@@ -1,7 +1,7 @@
 // A project's tile: its name's first letter on a colour its id decides, so a rename keeps the colour.
 
 /** How many tile colours sidebar.module.css has. */
-const COLORS = 6;
+const COLORS = 4;
 
 /** The tile of the place `id` named `name`. */
 export function tileOf(id: string, name: string): { readonly letter: string; readonly color: number } {

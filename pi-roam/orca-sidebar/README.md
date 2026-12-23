@@ -1,6 +1,6 @@
 # Orca sidebar
 
-Gives the Coding app's sidebar the Orca look from my-pi's Herdr layout: Nord colours, compact rows, project tiles,
+Gives the Coding app's sidebar the Orca look from my-pi's Herdr layout: compact rows, project tiles,
 Archive at the top and a footer with a session count.
 
 ## What it adds
@@ -8,13 +8,13 @@ Archive at the top and a footer with a session count.
 - **Top:** the Pi mark (Home) with Collapse, New, Search, Inbox with its count, and **Archive**, which opens in place:
   click an entry to restore and open it, or its bin to delete it.
 - **Rows:** a colour tile per project, and while it is folded its session count and most urgent status. Sessions show
-  their time and status: a ring (idle), a spinner (working), green (unread), red (failed), and **Needs you** while a
+  their time and status: a ring (idle), a spinner (working), or your theme's unread and failed colours, and **Needs you** while a
   request waits.
 - **Foot:** Settings, the session count, a link to the first session that needs you, and the things switch (none,
   content, all).
 
-Rows are Pi's own, so their menu, Pin, rename, drag and the phone's drawer work as before. The rest of the page keeps
-your theme. Turn the plugin off on the Plugins page for the stock sidebar.
+Rows are Pi's own, so their menu, Pin, rename, drag and the phone's drawer work as before. The colours
+are your theme's, light or dark. Turn the plugin off on the Plugins page for the stock sidebar.
 
 ## How it works
 

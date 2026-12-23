@@ -111,7 +111,11 @@ try {
 		ctx,
 	);
 	browser = await chromium.launch({ channel: process.env.PREVIEW_CHANNEL ?? "msedge" });
-	const page = await browser.newPage({ viewport: { width: 1100, height: 820 }, deviceScaleFactor: 1.5 });
+	const page = await browser.newPage({
+		viewport: { width: 1100, height: 820 },
+		deviceScaleFactor: 1.5,
+		colorScheme: process.env.PREVIEW_SCHEME ?? "light",
+	});
 	const errors = [];
 	page.on("pageerror", (error) => errors.push(String(error)));
 	page.on("console", (line) => line.type() === "error" && errors.push(line.text()));

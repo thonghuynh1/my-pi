@@ -3,6 +3,6 @@
 	"name": "tp.orca-sidebar",
 	"version": "0.1.0",
 	"title": "Orca sidebar",
-	"description": "Gives the Coding app's sidebar the Orca look from my-pi's Herdr layout: Nord colours, compact rows, project tiles, Archive at the top and a footer with a session count.",
+	"description": "Gives the Coding app's sidebar the Orca look from my-pi's Herdr layout: compact rows, project tiles, Archive at the top and a footer with a session count.",
 	"requires": ["pi.coding", "pi.sessions"]
 }

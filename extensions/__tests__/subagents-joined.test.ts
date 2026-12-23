@@ -195,6 +195,23 @@ test("fresh agent guidance carries delegation rules in tool metadata and operati
 	}
 });
 
+test("delegation tools advertise plain string enums and keep mode arguments optional", async (t) => {
+	const f = await fixture();
+	t.after(() => f.close());
+	for (const [toolName, property, values, required] of [
+		["subagent", "type", ["explore", "shell"], true],
+		["subagent", "mode", ["joined", "detached"], false],
+		["subagent_followup", "mode", ["joined", "detached"], false],
+		["subagent_wait", "waitFor", ["all", "any"], false],
+	] as const) {
+		const schema = record(f.tools.get(toolName)?.parameters);
+		const field = record(record(schema.properties)[property]);
+		assert.equal(field.type, "string");
+		assert.deepEqual(field.enum, values);
+		assert.equal(Array.isArray(schema.required) && schema.required.includes(property), required);
+	}
+});
+
 test("configured custom agents bring back the custom type and the catalog", async (t) => {
 	const f = await fixture(); t.after(() => f.close());
 	mkdirSync(join(f.base, ".pi", "agents"), { recursive: true });

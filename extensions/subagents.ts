@@ -9,7 +9,7 @@ import {
 	loadCapabilityVisibilitySettings,
 	type CapabilityVisibilitySettings,
 } from "./lib/capability-visibility.ts";
-import { getSupportedThinkingLevels, StringEnum, type ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels, type ModelThinkingLevel } from "@earendil-works/pi-ai";
 import {
 	createAgentSessionFromServices,
 	createAgentSessionServices,
@@ -353,8 +353,13 @@ interface RunningSubagentStatus {
 
 type SubagentStatusSink = (status: RunningSubagentStatus | undefined) => void;
 
+// Use a TypeBox enum for static inference while preserving Pi's plain string-enum wire schema.
+function stringEnum<const Values extends string[]>(values: readonly [...Values], options?: { description?: string }) {
+	return Type.Enum(values, { ...options, type: "string" });
+}
+
 const SubagentParams = Type.Object({
-	type: StringEnum(["explore", "shell", "custom"] as const, {
+	type: stringEnum(["explore", "shell", "custom"], {
 		description: "Subagent type. explore=read-only investigation, shell=command-oriented investigation, custom=markdown-defined agent listed under 'Available custom subagents' (never a guessed name).",
 	}),
 	task: Type.String({ description: "Task to delegate to the subagent." }),
@@ -372,7 +377,7 @@ const SubagentParams = Type.Object({
 		}),
 	),
 	evidencePacket: Type.Optional(Type.Unknown({ description: "Optional selected EvidencePacketV1 slice. Invalid packets visibly fall back to prose." })),
-	mode: Type.Optional(StringEnum(["joined", "detached"] as const, { description: "Defaults to joined: required result returned after child cleanup. Detached is only for optional results delivered later." })),
+	mode: Type.Optional(stringEnum(["joined", "detached"], { description: "Defaults to joined: required result returned after child cleanup. Detached is only for optional results delivered later." })),
 	background: Type.Optional(
 		Type.Boolean({
 			description: "Legacy alias: true=detached, false=joined. Must agree with mode; omission defaults to joined.",
@@ -385,14 +390,14 @@ type SubagentParamsType = Static<typeof SubagentParams>;
 // Shown when no custom agents exist: an advertised "custom" type invites guessed names (e.g. "general").
 const { type: _customType, customAgent: _customAgent, ...builtInProperties } = SubagentParams.properties;
 const BuiltInSubagentParams = Type.Object({
-	type: StringEnum(["explore", "shell"] as const, {
+	type: stringEnum(["explore", "shell"], {
 		description: "Subagent type. explore=read-only investigation, shell=command-oriented investigation.",
 	}),
 	...builtInProperties,
 });
 
 const SubagentWaitParams = Type.Object({
-	waitFor: Type.Optional(StringEnum(["all", "any"] as const, { description: "Defaults to all. Any returns after at least one targeted terminal outcome." })),
+	waitFor: Type.Optional(stringEnum(["all", "any"], { description: "Defaults to all. Any returns after at least one targeted terminal outcome." })),
 	jobIds: Type.Optional(Type.Array(Type.String(), { description: "Child job ids (e.g. 'sa-1'). Defaults to running and undelivered finished jobs." })),
 	timeoutSeconds: Type.Optional(Type.Number({ description: "Maximum seconds to wait. Default 120, max 240." })),
 });
@@ -400,7 +405,7 @@ const SubagentWaitParams = Type.Object({
 const SubagentFollowupParams = Type.Object({
 	jobId: Type.String({ description: "Successful normal child to reuse explicitly: the latest returned job ID, not an ancestor; never an interrupted or packet child." }),
 	task: Type.String({ description: "Explicit related follow-up assignment." }),
-	mode: Type.Optional(StringEnum(["joined", "detached"] as const)),
+	mode: Type.Optional(stringEnum(["joined", "detached"])),
 	background: Type.Optional(Type.Boolean({ description: "Legacy mode alias: true=detached, false=joined." })),
 	timeoutSeconds: Type.Optional(Type.Number({ minimum: 1 })),
 });

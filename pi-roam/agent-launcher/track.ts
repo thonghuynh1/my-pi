@@ -1,0 +1,45 @@
+// An agent's state over time: what its screen says now, held against one odd frame; and "done", which no screen says: it
+// worked, it stopped, and nobody has looked yet.
+
+import type { Found } from "./detect.ts";
+
+export type AgentState = "working" | "needs" | "done" | "idle";
+
+/** How many looks in a row an end of work, or the shell's prompt, is seen before it counts. */
+const STEADY = 2;
+
+export class Track {
+	state: AgentState = "idle";
+	/** Whether the agent showed yet: until then the shell's prompt is only where its command is about to be typed. */
+	#shown = false;
+	#worked = false;
+	#same = 0;
+	#gone = 0;
+
+	/** Takes what the screen says; answers `gone` once the agent left its terminal to the shell. */
+	take(found: Found): "gone" | undefined {
+		if (found === "shell") {
+			this.#gone += 1;
+			return this.#shown && this.#gone >= STEADY ? "gone" : undefined;
+		}
+		this.#gone = 0;
+		this.#shown = true;
+		if (found === "idle") {
+			if (this.state !== "working" && this.state !== "needs") return undefined;
+			this.#same += 1;
+			if (this.#same < STEADY) return undefined;
+			this.state = this.#worked ? "done" : "idle";
+			this.#worked = false;
+			return undefined;
+		}
+		this.#same = 0;
+		if (found === "working") this.#worked = true;
+		this.state = found;
+		return undefined;
+	}
+
+	/** The person looked at it. */
+	seen(): void {
+		if (this.state === "done") this.state = "idle";
+	}
+}

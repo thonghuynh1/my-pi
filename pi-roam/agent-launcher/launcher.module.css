@@ -1,0 +1,206 @@
+/* Under the chat field, in the size and colour of the footer's other parts. */
+.button.button {
+	display: inline-flex;
+	vertical-align: middle;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+/* A tab holds the Terminals pane at one terminal: its list of the others, the splitter and what follows it, is the
+ * tabs' to show. */
+.tab {
+	display: flex;
+	flex: 1;
+	min-block-size: 0;
+	min-inline-size: 0;
+}
+
+.tab :is([data-terminals-splitter], [data-terminals-splitter] + *) {
+	display: none;
+}
+
+.heading {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: 600;
+}
+
+/* The sheet's list of agents: a row each, its name and program the button, its last conversation beside it. */
+
+.sheet {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: min(24rem, 100%);
+}
+
+.note {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.agents {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.agent {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding-inline-end: 8px;
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.start {
+	display: flex;
+	flex: 1;
+	align-items: baseline;
+	gap: 10px;
+	min-block-size: 40px;
+	padding: 8px 12px;
+	border: 0;
+	border-radius: inherit;
+	background: none;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+	text-align: start;
+	cursor: pointer;
+}
+
+.start:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.start > code {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.start:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}
+
+@media (hover: hover) {
+	.agent:hover {
+		background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	}
+}
+
+/* An agent under its session's row, one step in from the session's name, in the size of the rows. */
+.rows {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	inline-size: 100%;
+	min-block-size: 26px;
+	padding-block: 0;
+	padding-inline: calc(var(--rail-row-start, 8px) + (var(--rail-depth, 0) + 0.8) * var(--rail-step, 28px)) 9px;
+	border: 0;
+	border-radius: 7px;
+	background: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	font-size: 12.5px;
+	text-align: start;
+	cursor: pointer;
+}
+
+[data-agents-hidden] .row {
+	padding-inline-start: var(--rail-row-start, 8px);
+}
+
+.row:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}
+
+@media (hover: hover) {
+	.row:hover {
+		background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	}
+}
+
+@media (width < 48rem) {
+	.row {
+		min-block-size: 40px;
+		font-size: 14px;
+	}
+}
+
+.rowName {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.rowPlace {
+	opacity: 0.75;
+}
+
+.said {
+	flex: none;
+	padding: 1px 6px;
+	border-radius: 5px;
+	background: var(--semantic-color-background-fill-secondary-warning);
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+	font-size: 10.5px;
+	font-weight: 600;
+}
+
+.said[data-agent-said="done"] {
+	background: var(--semantic-color-background-fill-secondary-positive);
+	color: var(--semantic-color-text-on-secondary-fill-positive);
+}
+
+.mark {
+	flex: none;
+	inline-size: 7px;
+	block-size: 7px;
+	margin-inline: 2.5px;
+	border: 1.5px solid var(--semantic-color-text-secondary);
+	border-radius: 50%;
+}
+
+.mark[data-agent-mark="working"] {
+	inline-size: 12px;
+	block-size: 12px;
+	margin: 0;
+	border: 2px solid var(--semantic-color-border-secondary);
+	border-block-start-color: var(--semantic-color-icon-primary);
+	animation: agent-spin 0.9s linear infinite;
+}
+
+@keyframes agent-spin {
+	to {
+		rotate: 1turn;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.mark[data-agent-mark="working"] {
+		animation: none;
+	}
+}
+
+.sectionTitle {
+	margin: 0;
+	padding: 4px var(--rail-row-start, 8px);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	font-size: 11.5px;
+}

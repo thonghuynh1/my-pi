@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "tp.workspaces",
+	"version": "0.1.0",
+	"title": "Workspaces",
+	"description": "Groups projects and sessions into workspaces such as Home and Work, and shows what a workspace adds, such as your GitHub pull requests, at the top of the Coding app's sidebar while you are in it.",
+	"requires": ["pi.coding", "pi.sessions"]
+}

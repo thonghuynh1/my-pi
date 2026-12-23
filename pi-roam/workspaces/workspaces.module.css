@@ -1,0 +1,150 @@
+/* The pull requests atop the sidebar and a workspace's own view, in the theme's own colours (Elanor's tokens). */
+
+.screen {
+	display: grid;
+	align-content: center;
+	block-size: 100%;
+	min-block-size: 0;
+	overflow: auto;
+}
+
+.pulls {
+	margin-block-end: 10px;
+	padding-block-end: 8px;
+	border-block-end: 1px solid var(--semantic-color-border-secondary);
+	font-family: var(--semantic-font-family-ui);
+}
+
+.head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding-inline: 8px 2px;
+}
+
+.refresh {
+	color: var(--semantic-color-icon-secondary);
+}
+
+.refresh svg {
+	inline-size: 16px;
+	block-size: 16px;
+}
+
+.title,
+.group {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.group {
+	padding: 4px 8px 2px;
+	font-size: 11px;
+	font-weight: 500;
+}
+
+.count {
+	font-variant-numeric: tabular-nums;
+}
+
+.list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.pull {
+	display: grid;
+	gap: 1px;
+	padding: 4px 8px;
+	border-radius: 7px;
+	color: var(--semantic-color-text-primary);
+	font-size: 13px;
+	line-height: 1.35;
+	text-decoration: none;
+}
+
+.pull:focus-visible,
+.more:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}
+
+.under {
+	display: flex;
+	gap: 8px;
+	justify-content: space-between;
+	color: var(--semantic-color-text-secondary);
+	font-size: 11px;
+}
+
+.cut {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.state {
+	flex: none;
+}
+
+.state[data-tone="bad"] {
+	color: var(--semantic-color-text-negative);
+}
+
+.state[data-tone="good"] {
+	color: var(--semantic-color-text-positive);
+}
+
+.state[data-tone="wait"] {
+	color: var(--semantic-color-text-warning);
+}
+
+.note,
+.more {
+	display: block;
+	margin: 0;
+	padding: 2px 8px 4px;
+	color: var(--semantic-color-text-secondary);
+	font-size: 12px;
+}
+
+@media (hover: hover) {
+	.pull:hover {
+		background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	}
+}
+
+/* ── Dragging into a workspace (drag.tsx) ── */
+
+.mark {
+	display: contents;
+}
+
+[data-coding-item][data-workspaces-over] {
+	border-radius: 7px;
+	background: var(--semantic-color-background-fill-secondary-information);
+	outline: 1px solid var(--semantic-color-border-information);
+	outline-offset: -1px;
+}
+
+/* The way out: the tree may show nothing but workspaces. */
+[data-workspaces-out]::after {
+	display: block;
+	margin-block-start: 6px;
+	padding: 8px;
+	border: 1px dashed var(--semantic-color-border-primary);
+	border-radius: 7px;
+	color: var(--semantic-color-text-secondary);
+	font-size: 12px;
+	text-align: center;
+	content: var(--workspaces-out);
+}
+
+[data-workspaces-out][data-workspaces-over]::after {
+	border-color: var(--semantic-color-border-information);
+	background: var(--semantic-color-background-fill-secondary-information);
+	color: var(--semantic-color-text-primary);
+}

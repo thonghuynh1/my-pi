@@ -53,9 +53,12 @@ it("tells the state a pi_status call names, and refuses one it does not know", a
 it("starts claude and codex with the shim as their MCP server, and types nothing else", async () => {
 	const shim = { command: "C:\\Pi\\node.exe", args: ["C:\\Users\\me\\.pi-agent-launcher\\pi-bridge.mjs", "block:01ab"] };
 	const written: [string, object][] = [];
-	const config = async (agent: string, value: object) => {
-		written.push([agent, value]);
-		return "/home/me/.pi-agent-launcher/configs/01ab.claude.json";
+	const config = {
+		config: async (agent: string, value: object) => {
+			written.push([agent, value]);
+			return "/home/me/.pi-agent-launcher/configs/01ab.claude.json";
+		},
+		agyHooks: async () => "/home/me/.pi-agent-launcher/agy/01ab",
 	};
 	assert.equal(
 		await connected("codex resume --last", shim, config),
@@ -70,7 +73,7 @@ it("starts claude and codex with the shim as their MCP server, and types nothing
 		await connected("pi --continue", shim, config),
 		/^pi -e '[^']+\/\.pi-agent-launcher\/pi-mcp\.mjs' --pi-roam-block 'block:01ab' --continue$/,
 	);
-	assert.equal(await connected("agy", shim, config), "agy");
+	assert.equal(await connected("agy --continue", shim, config), "agy --add-dir '/home/me/.pi-agent-launcher/agy/01ab' --continue");
 	assert.equal(await connected("", shim, config), "");
 });
 
@@ -119,7 +122,7 @@ it("answers malformed calls with errors, and knows no tool by an inherited name"
 
 it("refuses a path the shells can't quote, so the agent starts unconnected", async () => {
 	const shim = { command: "/home/o'neil/node", args: ["/home/o'neil/.pi-agent-launcher/pi-bridge.mjs", "block:01ab"] };
-	await assert.rejects(connected("codex", shim, async () => "x"), /quote/);
+	await assert.rejects(connected("codex", shim, { config: async () => "x", agyHooks: async () => "x" }), /quote/);
 });
 
 it("reads the session's chat for the agent, 20 messages unless it asks, never more than 50", async () => {

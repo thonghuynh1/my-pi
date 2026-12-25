@@ -32,7 +32,9 @@ text, so an agent catches up before it acts) and `pi_tell_main` (below).
   - **Claude Code:** `--mcp-config`, a file per terminal. **Codex:** `-c mcp_servers.pi…`.
   - **Pi CLI:** `-e ~/.pi-agent-launcher/pi-mcp.mjs --pi-roam-block <block>`: an extension adding the MCP server
     `pi_roam` for that run (Pi has no MCP config flag).
-  - **Antigravity:** no per-run option, so the server keeps one entry, `pi_roam`, in `~/.gemini/config/mcp_config.json`
+  - **Antigravity:** its state comes from its own hooks (tstack's way): `~/.pi-agent-launcher/agy/<block>/.agents/hooks.json`,
+    given with `--add-dir`, runs the shim's hook mode on `PreInvocation` (working) and `Stop` (done), so it needs no tool
+    call of agy's; nothing goes in the project, and the folder goes with the terminal. For its tools, no per-run option exists, so the server keeps one entry, `pi_roam`, in `~/.gemini/config/mcp_config.json`
     (the shim with no block: it finds its terminal by `REX_BLOCK`). Only that entry is written, the file backed up to
     `mcp_config.json.before-pi-roam` before the first change. Outside Pi's terminals the shim is a server with no tools.
   - Another agent connects by hand with `<node> ~/.pi-agent-launcher/pi-bridge.mjs` as a stdio MCP server.

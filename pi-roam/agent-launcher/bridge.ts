@@ -196,8 +196,11 @@ export function serveBridge(host: FacetHost<PiRoamPrincipal>): void {
 
 /** How the shim starts: Pi's own Node, the shim, the terminal. */
 export type Stdio = { readonly command: string; readonly args: readonly string[] };
-/** Writes a terminal's MCP config file for `agent` and answers its path. */
-export type WriteConfig = (agent: string, config: object) => Promise<string>;
+/** What a terminal's agent may have written for it: an MCP config file, Antigravity's hooks; each answers its path. */
+export type Files = {
+	config(agent: string, config: object): Promise<string>;
+	agyHooks(): Promise<string>;
+};
 
 /** A shell word in single quotes: the same in PowerShell, bash, zsh and fish (paths hold no quote). */
 const quoted = (text: string) => {
@@ -207,9 +210,11 @@ const quoted = (text: string) => {
 const slashed = (path: string) => path.replaceAll("\\", "/");
 
 /** The agents that take an MCP server for one run: what goes after their program, by program. */
-const CONNECT: Readonly<Record<string, (shim: Stdio, config: WriteConfig) => Promise<string>>> = {
-	claude: async (shim, config) =>
-		` --mcp-config ${quoted(await config("claude", { mcpServers: { [SERVER_NAME]: { type: "stdio", ...shim } } }))}`,
+const CONNECT: Readonly<Record<string, (shim: Stdio, files: Files) => Promise<string>>> = {
+	// Its MCP server is the kept entry (keepAgyEntry); its state comes from its own hooks, in a folder of their own.
+	agy: async (_shim, files) => ` --add-dir ${quoted(await files.agyHooks())}`,
+	claude: async (shim, files) =>
+		` --mcp-config ${quoted(await files.config("claude", { mcpServers: { [SERVER_NAME]: { type: "stdio", ...shim } } }))}`,
 	// Pi has no MCP config flag: its extension adds the shim for the run.
 	pi: async (shim) => ` -e ${quoted(slashed(PI_EXTENSION))} --pi-roam-block ${quoted(shim.args[1] ?? "")}`,
 	codex: async (shim) =>
@@ -229,8 +234,8 @@ export function bridgeUrl(at: { readonly host: string; readonly port: number } |
 }
 
 /** `command` with what connects its agent to the bridge through `shim`, if the agent takes it for one run. */
-export async function connected(command: string, shim: Stdio, config: WriteConfig): Promise<string> {
+export async function connected(command: string, shim: Stdio, files: Files): Promise<string> {
 	const [program = "", ...rest] = command.trim().split(/(\s+)/);
-	const extra = (await CONNECT[program]?.(shim, config)) ?? "";
+	const extra = (await CONNECT[program]?.(shim, files)) ?? "";
 	return [program, extra, ...rest].join("");
 }

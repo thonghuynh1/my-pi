@@ -11,6 +11,7 @@ import type { RexTerminal } from "./contract.ts";
 const ROOT = join(homedir(), ".pi-agent-launcher");
 const KEYS = join(ROOT, "keys");
 const CONFIGS = join(ROOT, "configs");
+const AGY = join(ROOT, "agy");
 export const SHIM = join(ROOT, "pi-bridge.mjs");
 export const PI_EXTENSION = join(ROOT, "pi-mcp.mjs");
 
@@ -37,9 +38,10 @@ export async function writeConfig(terminal: RexTerminal, agent: string, config: 
 	return file;
 }
 
-/** Removes `terminal`'s key and configs. */
+/** Removes `terminal`'s key, configs and Antigravity hooks. */
 export async function dropFiles(terminal: RexTerminal): Promise<void> {
 	const id = idOf(terminal);
+	await rm(join(AGY, id), { recursive: true, force: true });
 	await rm(join(KEYS, `${id}.json`), { force: true });
 	for (const name of await readdir(CONFIGS).catch(() => [] as string[]))
 		if (name.startsWith(`${id}.`)) await rm(join(CONFIGS, name), { force: true });
@@ -48,9 +50,9 @@ export async function dropFiles(terminal: RexTerminal): Promise<void> {
 /** Removes the files of every terminal but `kept`'s: those left by terminals that went while the server was away. */
 export async function pruneFiles(kept: ReadonlySet<string>): Promise<void> {
 	const ids = new Set([...kept].map(idOf));
-	for (const folder of [KEYS, CONFIGS])
+	for (const folder of [KEYS, CONFIGS, AGY])
 		for (const name of await readdir(folder).catch(() => [] as string[]))
-			if (!ids.has(name.split(".")[0] ?? "")) await rm(join(folder, name), { force: true });
+			if (!ids.has(name.split(".")[0] ?? "")) await rm(join(folder, name), { recursive: true, force: true });
 }
 
 /** The MCP server's name the launcher keeps in agents' own config files. */
@@ -93,4 +95,30 @@ export async function keepAgyEntry(
 	await writeFile(next, `${JSON.stringify({ ...config, mcpServers: { ...config.mcpServers, [ENTRY]: entry } }, null, 2)}\n`);
 	await rename(next, file);
 	return "written";
+}
+
+/** The events Antigravity's hooks are given for: a turn starting, a turn settled. */
+const AGY_EVENTS = ["PreInvocation", "Stop"] as const;
+
+/**
+ * Writes `terminal`'s Antigravity hooks (tstack's way: `<folder>/.agents/hooks.json`, the folder given to agy with
+ * `--add-dir`, so nothing goes in the project): each event runs the shim's hook mode through a wrapper named by its
+ * whole path (agy runs no bare names), a .cmd on Windows, a .sh elsewhere. Answers the folder.
+ */
+export async function writeAgyHooks(terminal: RexTerminal, node: string, platform = process.platform, root = ROOT): Promise<string> {
+	const folder = join(root, "agy", idOf(terminal));
+	await mkdir(join(folder, ".agents"), { recursive: true, mode: 0o700 });
+	const shim = join(root, "pi-bridge.mjs");
+	const hooks: Record<string, { type: "command"; command: string; timeout: number }[]> = {};
+	for (const event of AGY_EVENTS) {
+		const windows = platform === "win32";
+		const wrapper = join(folder, `hook-${event}.${windows ? "cmd" : "sh"}`);
+		const line = windows
+			? `@"${node}" "${shim}" hook ${event} ${terminal}`.replaceAll("%", "%%")
+			: `exec "${node}" "${shim}" hook ${event} ${terminal}`;
+		await writeFile(wrapper, `${windows ? "" : "#!/bin/sh\n"}${line}\n`, { mode: 0o700 });
+		hooks[event] = [{ type: "command", command: windows ? wrapper : `sh "${wrapper}"`, timeout: 30 }];
+	}
+	await writeFile(join(folder, ".agents", "hooks.json"), JSON.stringify({ "pi-roam": hooks }, null, 2));
+	return folder;
 }

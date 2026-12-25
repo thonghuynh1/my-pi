@@ -8,6 +8,7 @@
 
 ### Added
 
+- Antigravity tells its state through its own hooks (`--add-dir` a per-terminal folder with `.agents/hooks.json`, as tstack does): working when a turn starts, done when it settles, with no tool call of the model's.
 - `pi_read_chat` on the bridge: an agent reads its session's newest messages as plain text (its own session only).
 - Pi CLI (through an extension, `-e pi-mcp.mjs`) and Antigravity (one kept entry in `~/.gemini/config/mcp_config.json`) start connected to the bridge too.
 - A session's main agent and its Rex terminals' agents talk: `rex_agents__list` and `rex_agents__send` for the main agent, `pi_tell_main` on the bridge for the others.

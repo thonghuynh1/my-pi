@@ -1,0 +1,122 @@
+// The bridge: its MCP answers, and the command lines that connect an agent to it.
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { answer, bridgeUrl, type Caller, connected } from "../bridge.ts";
+import type { AgentState } from "../track.ts";
+
+const URL = "http://127.0.0.1:8799/x/tp.agent-launcher/mcp";
+const told: AgentState[] = [];
+const toldMain: string[] = [];
+const tell: Caller = {
+	status: async (state) => {
+		told.push(state);
+		return true;
+	},
+	tellMain: async (text) => {
+		toldMain.push(text);
+		return true;
+	},
+};
+
+it("answers initialize with the client's protocol and lists pi_status", async () => {
+	const init = (await answer({ id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }, tell)) as {
+		result: { protocolVersion: string; capabilities: object };
+	};
+	assert.equal(init.result.protocolVersion, "2025-03-26");
+	assert.deepEqual(init.result.capabilities, { tools: {} });
+	const list = (await answer({ id: 2, method: "tools/list" }, tell)) as { result: { tools: { name: string }[] } };
+	assert.deepEqual(
+		list.result.tools.map((tool) => tool.name),
+		["pi_status", "pi_tell_main"],
+	);
+	assert.equal(await answer({ method: "notifications/initialized" }, tell), undefined);
+});
+
+it("tells the state a pi_status call names, and refuses one it does not know", async () => {
+	told.length = 0;
+	const call = (state: string) =>
+		answer({ id: 3, method: "tools/call", params: { name: "pi_status", arguments: { state } } }, tell) as Promise<{
+			result: { isError: boolean };
+		}>;
+	assert.equal((await call("needs_you")).result.isError, false);
+	assert.equal((await call("done")).result.isError, false);
+	assert.equal((await call("sleeping")).result.isError, true);
+	assert.deepEqual(told, ["needs", "done"]);
+	const gone = (await answer(
+		{ id: 4, method: "tools/call", params: { name: "pi_status", arguments: { state: "working" } } },
+		{ status: async () => false, tellMain: async () => false },
+	)) as { result: { isError: boolean } };
+	assert.equal(gone.result.isError, true);
+});
+
+it("starts claude and codex with the shim as their MCP server, and types nothing else", async () => {
+	const shim = { command: "C:\\Pi\\node.exe", args: ["C:\\Users\\me\\.pi-agent-launcher\\pi-bridge.mjs", "block:01ab"] };
+	const written: [string, object][] = [];
+	const config = async (agent: string, value: object) => {
+		written.push([agent, value]);
+		return "/home/me/.pi-agent-launcher/configs/01ab.claude.json";
+	};
+	assert.equal(
+		await connected("codex resume --last", shim, config),
+		`codex -c 'mcp_servers.pi.command="C:/Pi/node.exe"' -c 'mcp_servers.pi.args=["C:/Users/me/.pi-agent-launcher/pi-bridge.mjs","block:01ab"]' resume --last`,
+	);
+	assert.equal(
+		await connected("claude --continue", shim, config),
+		"claude --mcp-config '/home/me/.pi-agent-launcher/configs/01ab.claude.json' --continue",
+	);
+	assert.deepEqual(written, [["claude", { mcpServers: { pi: { type: "stdio", ...shim } } }]]);
+	assert.match(
+		await connected("pi --continue", shim, config),
+		/^pi -e '[^']+\/\.pi-agent-launcher\/pi-mcp\.mjs' --pi-roam-block 'block:01ab' --continue$/,
+	);
+	assert.equal(await connected("agy", shim, config), "agy");
+	assert.equal(await connected("", shim, config), "");
+});
+
+it("reaches a Pi listening on every address through the loopback", () => {
+	assert.equal(bridgeUrl({ host: "0.0.0.0", port: 8799 }), URL);
+	assert.equal(bridgeUrl({ host: "::1", port: 8799 }), "http://[::1]:8799/x/tp.agent-launcher/mcp");
+	assert.equal(bridgeUrl(undefined), undefined);
+});
+
+it("keeps a state the agent told over what its screen shows, until it is gone", async () => {
+	const { Track } = await import("../track.ts");
+	const track = new Track();
+	track.take("working");
+	track.told("needs");
+	for (const found of ["idle", "idle", "working", "idle"] as const) assert.equal(track.take(found), undefined);
+	assert.equal(track.state, "needs");
+	track.told("done");
+	assert.equal(track.state, "done");
+	assert.equal(track.take("shell"), undefined);
+	assert.equal(track.take("shell"), "gone");
+});
+
+it("hands an agent's message to the session's main agent, and refuses an empty one", async () => {
+	toldMain.length = 0;
+	const call = (text: unknown) =>
+		answer({ id: 5, method: "tools/call", params: { name: "pi_tell_main", arguments: { text } } }, tell) as Promise<{
+			result: { isError: boolean };
+		}>;
+	assert.equal((await call("  tests pass  ")).result.isError, false);
+	assert.equal((await call("   ")).result.isError, true);
+	assert.equal((await call(7)).result.isError, true);
+	assert.deepEqual(toldMain, ["tests pass"]);
+});
+
+it("tells both sides to answer only when a reply is needed, so two agents don't ping-pong", async () => {
+	const { fromMain, toMain } = await import("../talk.ts");
+	assert.match(fromMain("hi"), /^\[Message from Pi's main agent\] hi\n.*pi_tell_main.*only if/);
+	assert.match(toMain("Codex", "done"), /^done\n\n.*rex_agents__send to "Codex".*only if.*never just to acknowledge/);
+});
+
+it("answers malformed calls with errors, and knows no tool by an inherited name", async () => {
+	assert.equal(((await answer(null, tell)) as { error: { code: number } }).error.code, -32600);
+	const inherited = (await answer({ id: 6, method: "tools/call", params: { name: "toString" } }, tell)) as { error: { code: number } };
+	assert.equal(inherited.error.code, -32602);
+});
+
+it("refuses a path the shells can't quote, so the agent starts unconnected", async () => {
+	const shim = { command: "/home/o'neil/node", args: ["/home/o'neil/.pi-agent-launcher/pi-bridge.mjs", "block:01ab"] };
+	await assert.rejects(connected("codex", shim, async () => "x"), /quote/);
+});

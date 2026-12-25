@@ -1,3 +1,20 @@
+## [0.2.0]
+
+### Changed
+
+- Agents run in Rex terminals (the Rex server on Pi's computer) instead of Pi's: they outlive Pi, show in the Rex app
+  and on the phone, and come back after a restart where Rex has a resume rule for them.
+- Screens for the agents' states are read through Rex, not through a private registry of Pi's terminals plugin.
+
+### Added
+
+- Pi CLI (through an extension, `-e pi-mcp.mjs`) and Antigravity (one kept entry in `~/.gemini/config/mcp_config.json`) start connected to the bridge too.
+- A session's main agent and its Rex terminals' agents talk: `rex_agents__list` and `rex_agents__send` for the main agent, `pi_tell_main` on the bridge for the others.
+- A bridge to Pi for the agents it starts: an MCP server at `/x/tp.agent-launcher/mcp` with `pi_status` (working, needs you, done), which sets the agent's state in the sidebar past what its screen shows. Each terminal gets a key of its own in `~/.pi-agent-launcher/keys`, reached through a stdio shim (`pi-bridge.mjs`); Claude Code and Codex are started connected to it. The key is never typed or shown.
+- Rex terminal in a chat's "+" menu: a new tab asks what to start and becomes that terminal. Sidebar rows (shells too) have a right-click menu: Show, End.
+- Symbols Nerd Font Mono (Nerd Fonts 3.5.1, MIT) shipped with the plugin, so programs' icons draw in the page's terminals
+  without a font installed.
+
 ## [0.1.0]
 
 ### Added

@@ -90,3 +90,8 @@ it("is done once it worked and stopped, until it is seen", () => {
 	assert.equal(take("shell"), undefined);
 	assert.equal(take("shell"), "gone");
 });
+
+it("takes cmd's and zsh's prompts for a shell, so nothing is typed into one", () => {
+	assert.equal(detect("", ["C:\\Users\\me>"]), "shell");
+	assert.equal(detect("", ["me@mac ~ %"]), "shell");
+});

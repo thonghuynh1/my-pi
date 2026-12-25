@@ -1,6 +1,6 @@
 {
 	"name": "tp-agent-launcher",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"type": "module",
 	"engines": {
 		"node": ">=26.15.1"
@@ -9,8 +9,8 @@
 		"@earendil-works/pi-roam": "^1.10.0"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-roam": "1.11.0",
 		"@biomejs/biome": "2.3.5",
+		"@earendil-works/pi-roam": "1.11.0",
 		"@testing-library/dom": "10.4.2",
 		"@testing-library/user-event": "14.6.14",
 		"@types/node": "22.19.19",
@@ -24,5 +24,10 @@
 		"preview": "node --disable-warning=ExperimentalWarning --import ./dev/junctions.mjs --import @earendil-works/pi-roam/v1/testing/register dev/preview.mjs shots",
 		"deploy": "node dev/deploy.mjs"
 	},
-	"private": true
+	"private": true,
+	"dependencies": {
+		"@xterm/addon-fit": "0.10.0",
+		"@xterm/addon-webgl": "0.18.0",
+		"@xterm/xterm": "5.5.0"
+	}
 }

@@ -1,5 +1,5 @@
 // The page's part: the button under a session's chat field, New agent… in the sidebar's menus, the sheet of both, an
-// agent's tab, and the agents running under their sessions in the sidebar.
+// agent's tab (Rex terminal in a chat's "+" menu), and the agents running under their sessions in the sidebar.
 
 import { defineFacet, sessionOf, Translations } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
@@ -30,12 +30,13 @@ export default defineFacet((_host, self) => {
 	self.contribute(SessionParts, [
 		sidePart({
 			token: AgentTab,
-			title: messages.message("tab"),
+			title: messages.message("rexTerminal"),
 			icon: TerminalIcon,
 			component: AgentTabView,
 			route: agentRoute,
 			placement: "grouped",
-			opens: "open",
+			// In the "+" menu as Rex terminal: a new tab asks what to start in it.
+			opens: "menu",
 			tabs: "each",
 			tabName: AgentTabName,
 			commands: AreaLaunches,

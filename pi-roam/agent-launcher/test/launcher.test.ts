@@ -6,7 +6,7 @@ import { delimiter, join } from "node:path";
 import { it } from "node:test";
 import { AGENTS, freeName, isLaunched } from "../agents.ts";
 import { endingsOf, installed } from "../installed.ts";
-import { socketUrl } from "../typing.ts";
+import { socketUrl } from "../socket-url.ts";
 
 it("finds programs by their files, in any folder of the PATH", async () => {
 	const folder = await mkdtemp(join(tmpdir(), "launcher-"));

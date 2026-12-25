@@ -1,10 +1,10 @@
 // The watch over the agents, on the server for its life, so work that ends while no page is open is still told. Every
-// second and a half it looks at the screens that printed since; the terminals plugin keeps each terminal's screen, and
-// gives it to its own parts through a registry that isn't public (`Host` below: the little of it used here). Should an
-// update change it, the agents run on and show no state.
+// second and a half it reads the screens of the agents' Rex terminals; a terminal Rex no longer has is forgotten. It also
+// holds the plugin's link to Rex, ending it with the plugin.
 
 import {
 	arr,
+	bool,
 	type Context,
 	contribute,
 	type EpochMs,
@@ -12,107 +12,114 @@ import {
 	type FacetHost,
 	method,
 	obj,
+	oneOf,
 	type PiRoamPrincipal,
-	plugin,
 	reportError,
 	type SessionId,
+	str,
 	untilAborted,
 } from "@earendil-works/pi-roam/v1";
-import { TerminalId } from "@earendil-works/pi-roam/v1/terminals";
-import { Launched, RunningAgent } from "./contract.ts";
+import { matchesHash } from "@earendil-works/pi-roam/v1/server";
+import { dropFiles, pruneFiles } from "./bridge-files.ts";
+import { Launched, RexTerminal, RunningAgent } from "./contract.ts";
 import { detect } from "./detect.ts";
 import { agentLauncherPlugin } from "./plugin.ts";
+import type { RexLink } from "./rex-link.ts";
 import { LaunchedStore } from "./store.ts";
 import { type AgentState, Track } from "./track.ts";
 
 const LOOK_MS = 1500;
 
-type Terminal = {
-	readonly row: { readonly name: string };
-	readonly ended: boolean;
-	readonly closed: boolean;
-	/** The offset after the last output. */
-	readonly next: number;
-	screen(): { readonly title: string };
-	readonly vt: {
-		frame(all: true): {
-			readonly changed: readonly { readonly cells: readonly { readonly text: string; readonly width: number }[] }[];
-		};
-	};
-};
-type Host = { find(session: SessionId, terminal: TerminalId): Terminal | undefined };
-type Terminals = { readonly kind: "live"; readonly host: Host } | { readonly kind: "restarting" };
-
-const TerminalsNow = plugin("pi.terminals").registry<Terminals, Terminals>("running", { version: 1 });
-
 /** The watch as `RunningAgents` reads it. */
 export const AgentWatch = agentLauncherPlugin.local("watch", {
-	version: 1,
+	version: 5,
 	params: {},
 	members: {
 		agents: arr(RunningAgent),
+		/** Gives `terminal` the bridge key hashed `hash`. */
+		key: method(obj({ terminal: RexTerminal, hash: str() })),
+		/** Whether `token` is a terminal's bridge key. */
+		holds: method(obj({ token: str() }), obj({ held: bool() })),
+		/** The agent holding `token` says it is in `state`; `held`: whether the key is a terminal's. */
+		told: method(obj({ token: str(), state: oneOf("working", "needs", "done", "idle") }), obj({ held: bool() })),
+		/** The agent holding `token`: its terminal, session and name (all empty: no agent the watch follows). */
+		whose: method(obj({ token: str() }), obj({ terminal: str(), session: str(), name: str() })),
+		/** The agents running in `session`. */
+		of: method(obj({ session: str() }), obj({ agents: arr(RunningAgent) })),
 		launched: method(Launched),
-		seen: method(obj({ terminal: TerminalId })),
+		seen: method(obj({ terminal: RexTerminal })),
 	},
 });
 
 type Watched = {
 	readonly session: SessionId;
+	/** A plain shell: idle, its prompt no end of an agent. */
+	readonly shell: boolean;
 	readonly track: Track;
-	/** The output looked at last. */
-	next: number;
+	/** The screen looked at last. */
+	screen: string;
 	since: EpochMs;
 	name: string;
 	/** Whether the last look left something to settle with no more output. */
 	settling: boolean;
 };
 
-/** Serves the watch on `host` and holds it for the plugin's life. */
-export function serveWatch(host: FacetHost<PiRoamPrincipal>): void {
+/** Serves the watch on `host`, reading screens through `link`, and holds it for the plugin's life. */
+export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): void {
 	host.serve(AgentWatch, (_params, self) => {
 		const store = self.get(LaunchedStore, {});
-		const terminals = self.registry(TerminalsNow);
 		const agents = self.writable<RunningAgent[]>([]);
-		const watched = new Map<TerminalId, Watched>();
-		const add = (session: SessionId, terminal: TerminalId) => {
+		const watched = new Map<RexTerminal, Watched>();
+		/** The bridge key's hash of each terminal that has one. */
+		const keys = new Map<RexTerminal, string>();
+		const holder = (token: string) => [...keys].find(([, hash]) => matchesHash(token, hash))?.[0];
+		const add = (session: SessionId, terminal: RexTerminal, shell: boolean, name = "") => {
 			if (!watched.has(terminal))
 				watched.set(terminal, {
 					session,
+					shell,
 					track: new Track(),
-					next: -1,
+					screen: "",
 					since: epochNow(),
-					name: "",
+					name,
 					settling: true,
 				});
 		};
 		const tell = () => {
-			const now = [...watched].flatMap(([terminal, { session, name, track, since }]): RunningAgent[] =>
-				name === "" ? [] : [{ session, terminal, name, state: track.state, since }],
+			const now = [...watched].flatMap(([terminal, { session, shell, name, track, since }]): RunningAgent[] =>
+				name === "" ? [] : [{ session, terminal, name, state: track.state, since, shell }],
 			);
 			if (JSON.stringify(now) !== JSON.stringify(agents.value)) agents.set(now);
 		};
-		const forget = async (terminal: TerminalId, ctx: Context) => {
+		const forget = async (terminal: RexTerminal, ctx: Context) => {
 			watched.delete(terminal);
+			keys.delete(terminal);
 			await store.forget({ terminal }, ctx);
+			await dropFiles(terminal);
 		};
 		const look = async (ctx: Context) => {
-			const now = terminals.value;
-			// Its plugin away or starting: nothing is known, so nothing is forgotten.
-			if (now?.kind !== "live") return;
+			if (watched.size === 0) return tell();
+			// Rex away: nothing is known, so nothing is forgotten.
+			const rows = await link.list().catch(() => undefined);
+			if (rows === undefined) return;
 			for (const [terminal, agent] of watched) {
-				const found = now.host.find(agent.session, terminal);
-				if (found === undefined || found.ended || found.closed) {
-					await forget(terminal, ctx);
+				const row = rows.find((each) => each.terminal === terminal);
+				if (row === undefined) {
+					await forget(terminal, ctx).catch((error: unknown) => reportError("agent launcher: a gone terminal was not forgotten", error));
 					continue;
 				}
-				agent.name = found.row.name || "Agent";
-				if (found.next === agent.next && !agent.settling) continue;
-				const moved = found.next !== agent.next;
-				agent.next = found.next;
+				const screen = await link.screen(row).catch(() => undefined);
+				if (screen === undefined) continue;
+				agent.name = agent.name || row.name || "Agent";
+				if (agent.shell) continue;
+				const text = screen.lines.join("\n");
+				if (text === agent.screen && !agent.settling) continue;
+				const moved = text !== agent.screen;
+				agent.screen = text;
 				const before: AgentState = agent.track.state;
-				const said = detect(found.screen().title, linesOf(found));
+				const said = detect(screen.title, screen.lines);
 				if (agent.track.take(said) === "gone") {
-					await forget(terminal, ctx);
+					await forget(terminal, ctx).catch((error: unknown) => reportError("agent launcher: a gone terminal was not forgotten", error));
 					continue;
 				}
 				agent.settling = moved || said === "shell" || (said === "idle" && agent.track.state !== "idle");
@@ -121,8 +128,13 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>): void {
 			tell();
 		};
 		self.onLive(async (ctx) => {
+			for (const { terminal, hash } of (await store.keys.all.page({}, 500, ctx)).items) keys.set(terminal, hash);
+			await pruneFiles(new Set(keys.keys())).catch((error: unknown) =>
+				reportError("agent launcher: old bridge keys were not removed", error),
+			);
+			const shells = new Set((await store.shells.all.page({}, 500, ctx)).items.map(({ terminal }) => terminal));
 			for (const { session, terminal } of (await store.launched.all.page({}, 500, ctx)).items)
-				add(session, terminal);
+				add(session, terminal, shells.has(terminal));
 			let looking = false;
 			const timer = setInterval(() => {
 				if (looking) return;
@@ -137,14 +149,48 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>): void {
 				await untilAborted(ctx);
 			} finally {
 				clearInterval(timer);
+				link.dispose();
 			}
 		});
 		return {
 			agents: self.derive([agents], ([now]) => now),
-			launched: async ({ session, terminal }, ctx) => {
-				await store.keep({ session, terminal }, ctx);
-				add(session, terminal);
+			launched: async ({ session, terminal, shell, name }, ctx) => {
+				await store.keep({ session, terminal, shell }, ctx);
+				add(session, terminal, shell, name);
 				return null;
+			},
+			key: async ({ terminal, hash }, ctx) => {
+				await store.key({ terminal, hash }, ctx);
+				keys.set(terminal, hash);
+				return null;
+			},
+			holds: async ({ token }) => ({ held: holder(token) !== undefined }),
+			whose: async ({ token }) => {
+				const terminal = holder(token);
+				const agent = terminal === undefined ? undefined : watched.get(terminal);
+				if (terminal === undefined || agent === undefined) return { terminal: "", session: "", name: "" };
+				return { terminal, session: agent.session, name: agent.name };
+			},
+			of: async ({ session }) => ({
+				agents: [...watched].flatMap(([terminal, agent]): RunningAgent[] =>
+					agent.session === session && agent.name !== ""
+						? [{ session: agent.session, terminal, name: agent.name, state: agent.track.state, since: agent.since, shell: agent.shell }]
+						: [],
+				),
+			}),
+			told: async ({ token, state }) => {
+				const terminal = holder(token);
+				if (terminal === undefined) return { held: false };
+				const agent = watched.get(terminal);
+				if (agent === undefined) return { held: false };
+				if (agent.shell) return { held: true };
+				const before = agent.track.state;
+				agent.track.told(state);
+				if (state !== before) {
+					agent.since = epochNow();
+					tell();
+				}
+				return { held: true };
 			},
 			seen: async ({ terminal }) => {
 				const agent = watched.get(terminal);
@@ -158,15 +204,4 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>): void {
 		};
 	});
 	contribute(host, agentLauncherPlugin.id("watching"), (self) => void self.get(AgentWatch, {}));
-}
-
-/** The screen's rows as text. */
-function linesOf(terminal: Terminal): readonly string[] {
-	return terminal.vt.frame(true).changed.map((row) =>
-		row.cells
-			.filter((cell) => cell.width !== 0)
-			.map((cell) => cell.text || " ")
-			.join("")
-			.trimEnd(),
-	);
 }

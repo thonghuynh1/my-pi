@@ -3,14 +3,25 @@
 // whose row isn't there (its project folded, on another page) that have something to say stand in a section at the top.
 
 import type { SessionId } from "@earendil-works/pi-roam/v1";
-import { createPortal, useHeld, useLinks, useMessages, useTargetNames } from "@earendil-works/pi-roam/v1/web";
+import {
+	ConfirmSheet,
+	ContextMenu,
+	createPortal,
+	DeleteIcon,
+	TerminalIcon,
+	useHeld,
+	useLinks,
+	useMessages,
+	useTargetNames,
+} from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { launchIn, showsSession } from "./asked.ts";
-import { type RunningAgent, RunningAgents } from "./contract.ts";
+import { RexTerminals, type RunningAgent, RunningAgents } from "./contract.ts";
 import styles from "./launcher.module.css";
 import { messages } from "./messages.ts";
 
 const NONE: readonly RunningAgent[] = [];
+const NO_READ = [] as const;
 
 /** The agents running, for an owner; none for anyone else. */
 export function useRunningAgents(): readonly RunningAgent[] {
@@ -117,36 +128,76 @@ export function HiddenAgents() {
 	);
 }
 
-/** An agent: a press shows its tab. */
+/** An agent (or a shell): a press shows its tab; a right click (Shift+F10, the menu key) offers Show and End. */
 function AgentRow({ agent, place }: { readonly agent: RunningAgent; readonly place?: string | undefined }) {
 	const { t } = useMessages(messages);
 	const links = useLinks();
+	const rex = useHeld(RexTerminals, {}, NO_READ);
+	const [ending, setEnding] = useState(false);
 	const { session, terminal, name, state } = agent;
 	const said = t(STATES[state]);
+	const show = () => {
+		launchIn(session, { kind: "show", terminal });
+		if (!showsSession(session)) links.open({ kind: "workspace", workspace: session });
+	};
 	return (
 		<li>
-			<button
-				className={styles.row}
-				data-agent-row={name}
-				data-agent-state={state}
-				onClick={() => {
-					launchIn(session, { kind: "show", terminal });
-					if (!showsSession(session)) links.open({ kind: "workspace", workspace: session });
-				}}
-				type="button"
-			>
-				<span className={styles.rowName}>
-					{name}
-					{place === undefined || place === name ? null : <span className={styles.rowPlace}>{` · ${place}`}</span>}
-				</span>
-				{state === "needs" || state === "done" ? (
-					<span className={styles.said} data-agent-said={state}>
-						{said}
+			<ContextMenu.Root>
+				<ContextMenu.Trigger
+					render={
+						<button
+							className={styles.row}
+							data-agent-row={name}
+							data-agent-state={state}
+							onClick={show}
+							type="button"
+						/>
+					}
+				>
+					<span className={styles.rowName}>
+						{name}
+						{place === undefined || place === name ? null : (
+							<span className={styles.rowPlace}>{` · ${place}`}</span>
+						)}
 					</span>
-				) : (
-					<span aria-label={said} className={styles.mark} data-agent-mark={state} role="img" title={said} />
-				)}
-			</button>
+					{agent.shell ? null : state === "needs" || state === "done" ? (
+						<span className={styles.said} data-agent-said={state}>
+							{said}
+						</span>
+					) : (
+						<span aria-label={said} className={styles.mark} data-agent-mark={state} role="img" title={said} />
+					)}
+				</ContextMenu.Trigger>
+				<ContextMenu.Portal>
+					<ContextMenu.Positioner>
+						<ContextMenu.Popup data-agent-menu={terminal}>
+							<ContextMenu.Item data-agent-action="show" icon={<TerminalIcon />} onClick={show}>
+								{t("show")}
+							</ContextMenu.Item>
+							<ContextMenu.Item
+								closeOnClick
+								data-agent-action="end"
+								disabled={rex.kind !== "ready"}
+								icon={<DeleteIcon />}
+								onClick={() => setEnding(true)}
+							>
+								{t("end")}
+							</ContextMenu.Item>
+						</ContextMenu.Popup>
+					</ContextMenu.Positioner>
+				</ContextMenu.Portal>
+			</ContextMenu.Root>
+			{!ending || rex.kind !== "ready" ? null : (
+				<ConfirmSheet
+					act={t("end")}
+					onClose={() => setEnding(false)}
+					onConfirm={async (ctx) => {
+						await rex.held.plain.close({ terminal }, ctx);
+					}}
+					text={t(agent.shell ? "endShellText" : "endText")}
+					title={t("endTitle", name)}
+				/>
+			)}
 		</li>
 	);
 }

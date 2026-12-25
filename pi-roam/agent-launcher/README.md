@@ -1,7 +1,8 @@
 # Agent launcher
 
 Starts a terminal agent installed on Pi's computer (Antigravity, Claude Code, Codex, OpenCode, Copilot and others) in a
-Pi terminal of its own.
+Rex terminal of its own, and adds **Rex terminal** to a chat's **+** menu. Needs the Rex server running on
+Pi's computer (`rex server install --user` starts it at sign-in).
 
 ## What it adds
 
@@ -17,6 +18,38 @@ Pi terminal of its own.
   something, **Done** once it stopped and you haven't looked, a ring when idle. A click shows its tab. Those whose
   session is out of sight (a folded project) stand in **Agents** at the top while they work, ask or are done.
 
+## The bridge to Pi
+
+The agents the launcher starts can use Pi through an MCP server, `/x/tp.agent-launcher/mcp` (Streamable HTTP, on
+Pi's own address). Its tools: `pi_status` (`working`, `needs_you` or `done`: the agent's row in the sidebar shows it, and
+from then on its screen only tells when it has left) and `pi_tell_main` (below).
+
+- Each terminal gets a key of its own, in `~/.pi-agent-launcher/keys/<block>.json` (with the bridge's address). Pi keeps
+  only its hash; the file goes when the terminal does. The key is never typed: the command line names the terminal, not its key, so no key shows on screen. Plain shells get none.
+- Agents reach the bridge through a stdio shim the server writes, `~/.pi-agent-launcher/pi-bridge.mjs`, run by Pi's own
+  Node with the terminal's block (or `REX_BLOCK`). How each agent gets it:
+  - **Claude Code:** `--mcp-config`, a file per terminal. **Codex:** `-c mcp_servers.pi…`.
+  - **Pi CLI:** `-e ~/.pi-agent-launcher/pi-mcp.mjs --pi-roam-block <block>`: an extension adding the MCP server
+    `pi_roam` for that run (Pi has no MCP config flag).
+  - **Antigravity:** no per-run option, so the server keeps one entry, `pi_roam`, in `~/.gemini/config/mcp_config.json`
+    (the shim with no block: it finds its terminal by `REX_BLOCK`). Only that entry is written, the file backed up to
+    `mcp_config.json.before-pi-roam` before the first change. Outside Pi's terminals the shim is a server with no tools.
+  - Another agent connects by hand with `<node> ~/.pi-agent-launcher/pi-bridge.mjs` as a stdio MCP server.
+- The shim sends a key only to a Pi on this computer (a loopback address), and the server binds each terminal to its
+  session and name before its command is typed.
+- The same on every computer: paths come from the home folder and Pi's Node, worked out where it runs.
+
+## Agents talking to each other
+
+A session's main agent and the agents in its Rex terminals message each other:
+
+- **Main → agent:** the main agent has the `rex_agents` tools: `rex_agents__list` (the session's agents and what each is
+  doing) and `rex_agents__send` (a message typed into one, marked as coming from Pi's main agent). Only agents of its
+  own session, and never a plain shell, which would run the message as a command.
+- **Agent → main:** the bridge's `pi_tell_main` puts the agent's message in the session as input from it, by its name;
+  the main agent reads it and takes a turn. The session is the terminal key's, never the call's.
+- Both sides are told to answer only what needs a reply, so two agents don't acknowledge each other forever.
+
 ## Rules
 
 - The states are read from the agents' screens every second and a half, on the server, also while no page is open;
@@ -31,7 +64,8 @@ Pi terminal of its own.
   they don't reach the Inbox.
 - Agents in one folder share its files. For work side by side, give each its own git worktree.
 - Closing an agent's tab leaves it running: **Agents** lists those still running in the session, to **Show** again (click
-  its name) or **End**. The Terminals pane has them too.
+  its name) or **End**. The Rex app has them too, in Rex's "Pi agents" session.
+- **Rex terminal** (a chat's **+** menu, beside Pi's own Terminals): a new tab asks what to start (an agent, with Continue last where it has one, or a plain Terminal) in the session's folder, and becomes that live Rex terminal; as many as wanted. Each, a shell too, stands under its session in the sidebar, where a right click (or Shift+F10) offers **Show** and **End**. The view claims the terminal from the Rex app as it shows or is typed in, so programs draw at its size. Owners only.
 
 ## Another agent
 
@@ -39,16 +73,18 @@ A line in `agents.ts`: its name, its program and the command that continues its 
 
 ## How it works
 
-The page opens the terminal with the Terminals plugin's own `open`, then types the command over the socket a terminal's
-view uses, once the shell is quiet. That contract isn't public: `terminals.ts` writes it out as Pi Roam 1.10 and 1.11
-declare it. Should an update change it, the launcher says it can't reach the terminals until that file follows.
+The server holds one control connection to Rex (`rex-link.ts`), through `rex __internal dial-stdio`, the way the
+`rex` program reaches its server as the same account. Opening an agent makes a window in Rex's "Pi agents" session
+(made the first time), with a shell in the session's folder; the agent's command is typed once the shell is quiet.
 
-A tab is the Terminals pane's own registered view at one terminal, its list hidden. Pi opens a new kind of tab in a
-split right of the chat; the first agent's tab then joins the chat's row by the layout's own command, Move pane left.
-Should that command go, the tab stays in the split.
+A tab draws a terminal with xterm.js (`rex-view.tsx`) over the plugin's attach socket
+(`attach.ts`, `/x/tp.agent-launcher/attach/<terminal>`): owners only, signed in by a single-use address. The socket
+opens the terminal's Rex data stream (`stream.ts` reads it, as the Rex server documents at `GET /llms.txt`). The
+stream starts with a snapshot in Ghostty's format, which xterm.js can't read, so the screen is drawn once from
+`terminal.format` and the output follows. The tab's size goes to Rex, which applies it where no Rex app owns the
+terminal.
 
-The states come from the screens Pi's server keeps of every terminal, through a registry of the Terminals plugin's own
-(`watch.ts`). Should an update change it, the agents run on and show no state.
+The states come from each agent's screen, read through Rex every second and a half (`watch.ts`).
 
 ## Change it
 

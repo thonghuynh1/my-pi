@@ -4,7 +4,6 @@
 import { Button } from "@earendil-works/elanor-react";
 import { type SessionId, sessionOf } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import type { TerminalId } from "@earendil-works/pi-roam/v1/terminals";
 import {
 	ConfirmSheet,
 	ErrorLine,
@@ -16,12 +15,11 @@ import {
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
-import { AGENTS, type Agent, isLaunched, SHELL } from "./agents.ts";
+import { AGENTS, type Agent, SHELL } from "./agents.ts";
 import { launchIn, type Sheet, showSheet, useSheetAsked } from "./asked.ts";
-import { Installed } from "./contract.ts";
+import { Installed, type RexTerminal, RexTerminals, RunningAgents } from "./contract.ts";
 import styles from "./launcher.module.css";
 import { messages } from "./messages.ts";
-import { Terminals } from "./terminals.ts";
 
 const close = () => showSheet(undefined);
 const INFO = ["info"] as const;
@@ -64,10 +62,11 @@ function InSession({ session }: Omit<Extract<Sheet, { readonly kind: "session" }
 /** The agents still running in the session: closing a tab leaves its agent at work. */
 function Running({ session }: { readonly session: SessionId }) {
 	const { t } = useMessages(messages);
-	const hold = useHeld(Terminals, { session }, ["terminals"]);
+	const hold = useHeld(RexTerminals, {}, NO_READ);
 	const held = hold.kind === "ready" ? hold.held : undefined;
-	const [ending, setEnding] = useState<{ readonly terminal: TerminalId; readonly name: string }>();
-	const rows = (held?.data.terminals.rows ?? []).filter((row) => row.run.kind === "running" && isLaunched(row.name));
+	const agents = useHeld(RunningAgents, {}, ["agents"]);
+	const [ending, setEnding] = useState<{ readonly terminal: RexTerminal; readonly name: string }>();
+	const rows = agents.kind === "ready" ? agents.held.data.agents.filter((agent) => agent.session === session) : [];
 	if (rows.length === 0) return null;
 	return (
 		<>
@@ -103,7 +102,7 @@ function Running({ session }: { readonly session: SessionId }) {
 					act={t("end")}
 					onClose={() => setEnding(undefined)}
 					onConfirm={async (ctx) => {
-						await held?.plain.close({ terminal: ending.terminal, force: true }, ctx);
+						await held?.plain.close({ terminal: ending.terminal }, ctx);
 					}}
 					text={t("endText")}
 					title={t("endTitle", ending.name)}
@@ -140,7 +139,7 @@ function InProject({ project, name }: Omit<Extract<Sheet, { readonly kind: "proj
 }
 
 /** The agents installed, each with its last conversation where it can go on with one. */
-function Agents({
+export function Agents({
 	note,
 	busy = false,
 	onPick,

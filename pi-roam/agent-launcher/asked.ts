@@ -2,9 +2,9 @@
 // something in it can show a tab there), also in a session just made whose area isn't up yet.
 
 import type { SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
-import type { TerminalId } from "@earendil-works/pi-roam/v1/terminals";
 import { useSyncExternalStore } from "react";
 import type { Agent } from "./agents.ts";
+import type { RexTerminal } from "./contract.ts";
 
 /** The sheet: which agent to start, and where; or why one wasn't started. */
 export type Sheet =
@@ -12,10 +12,11 @@ export type Sheet =
 	| { readonly kind: "project"; readonly project: WorkspaceId; readonly name: string }
 	| { readonly kind: "failed"; readonly why: string };
 
-/** What a session's chat is to open: an agent to start, by its command line, or the tab of one running. */
+/** What a session's chat is to open: an agent to start, by its command line, or the tab of one running (`here`: where the
+ * person is, not joined to the chat's row). */
 export type Launch =
 	| { readonly kind: "start"; readonly agent: Agent; readonly command: string }
-	| { readonly kind: "show"; readonly terminal: TerminalId };
+	| { readonly kind: "show"; readonly terminal: RexTerminal; readonly here?: boolean };
 
 let sheet: Sheet | undefined;
 let launches: ReadonlyMap<SessionId, Launch> = new Map();
@@ -66,8 +67,8 @@ export function areaUp(session: SessionId): () => void {
 	areas.set(session, (areas.get(session) ?? 0) + 1);
 	return () => {
 		const left = (areas.get(session) ?? 1) - 1;
-		if (left === 0) areas.delete(session);
-		else areas.set(session, left);
+		if (left > 0) return areas.set(session, left);
+		areas.delete(session);
 	};
 }
 

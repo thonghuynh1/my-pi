@@ -1,9 +1,23 @@
-// What the page asks the server: which of the agents are installed on Pi's own computer, and the ones running with what
-// each is doing.
+// What the page asks the server: which of the agents are installed on Pi's own computer, the ones running with what each
+// is doing, and Rex's terminals, where every agent runs.
 
-import { arr, EpochMs, method, obj, oneOf, Server, SessionId, type Static, str } from "@earendil-works/pi-roam/v1";
-import { TerminalId } from "@earendil-works/pi-roam/v1/terminals";
+import {
+	arr,
+	bool,
+	EpochMs,
+	method,
+	obj,
+	oneOf,
+	Server,
+	SessionId,
+	type Static,
+	str,
+} from "@earendil-works/pi-roam/v1";
 import { agentLauncherPlugin } from "./plugin.ts";
+
+/** A Rex terminal, by its block's ID (`block:<uuid>`). */
+export const RexTerminal = str({ min: 7, max: 80, pattern: "^block:[0-9a-fA-F-]+$" });
+export type RexTerminal = Static<typeof RexTerminal>;
 
 export const Installed = agentLauncherPlugin.remote("installed", {
 	version: 1,
@@ -15,22 +29,23 @@ export const Installed = agentLauncherPlugin.remote("installed", {
 	methods: { find: method(obj({}), obj({ agents: arr(str()) })) },
 });
 
-/** An agent the launcher started that still runs; `since`: when it came into its state. */
+/** An agent the launcher started that still runs (`shell`: a plain shell, always idle); `since`: when it came into its state. */
 export const RunningAgent = obj({
 	session: SessionId,
-	terminal: TerminalId,
+	terminal: RexTerminal,
 	name: str(),
 	state: oneOf("working", "needs", "done", "idle"),
 	since: EpochMs,
+	shell: bool(),
 });
 export type RunningAgent = Static<typeof RunningAgent>;
 
-/** The arguments of both calls below. */
-export const Launched = obj({ session: SessionId, terminal: TerminalId });
+/** A terminal the launcher opened in a session; `shell`: a plain shell, no agent in it. */
+export const Launched = obj({ session: SessionId, terminal: RexTerminal, shell: bool(), name: str() });
 
 /** The agents running in every session, for the Pi's owners: their states come from the terminals' screens. */
 export const RunningAgents = agentLauncherPlugin.remote("running", {
-	version: 1,
+	version: 4,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -39,6 +54,56 @@ export const RunningAgents = agentLauncherPlugin.remote("running", {
 		/** Says the launcher started an agent in `terminal`: it is followed from now on. */
 		launched: method(Launched),
 		/** Says the person looked at the agent in `terminal`: one that is done is idle. */
-		seen: method(obj({ terminal: TerminalId })),
+		seen: method(obj({ terminal: RexTerminal })),
+	},
+});
+
+/** A terminal on the Rex server: `place` is its Rex session's label, `name` its own. */
+export const RexRow = obj({ terminal: RexTerminal, session: str(), place: str(), name: str() });
+export type RexRow = Static<typeof RexRow>;
+
+/** The Rex server's terminals, for the Pi's owners: open one, attach a page to one, close one. */
+export const RexTerminals = agentLauncherPlugin.remote("rex", {
+	version: 2,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: {
+		terminals: arr(RexRow),
+		/** Empty while Rex answers; else why it can't be reached. */
+		problem: str(),
+	},
+	methods: {
+		/** A shell named `name` in `folder` in Rex's "Pi agents" session, `command` typed into it once it is ready. */
+		open: method(
+			obj({
+				session: SessionId,
+				name: str({ min: 1, max: 60 }),
+				folder: str({ max: 4096 }),
+				command: str({ max: 4096 }),
+			}),
+			obj({ terminal: RexTerminal }),
+		),
+		/** Where a page attaches to `terminal`: signed in as the calling sign-in, for one use within 60 s. */
+		attach: method(obj({ terminal: RexTerminal }), obj({ url: str() })),
+		/** Closes `terminal`, killing its program. */
+		close: method(obj({ terminal: RexTerminal })),
+	},
+});
+
+/** An agent in a Rex terminal of a session, as that session's main agent sees it. */
+export const SessionAgent = obj({ name: str(), state: oneOf("working", "needs", "done", "idle"), shell: bool() });
+
+/** A session's agents in Rex terminals, for that session's own agents (its worker, admitted with its session). */
+export const SessionAgents = agentLauncherPlugin.remote("session-agents", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({ session: SessionId }),
+	state: {},
+	methods: {
+		list: method(obj({}), obj({ agents: arr(SessionAgent) })),
+		/** Types `text` into the terminal of the session's agent named `to`; `why` it was not, if not. */
+		send: method(obj({ to: str({ min: 1, max: 60 }), text: str({ min: 1, max: 8000 }) }), obj({ sent: bool(), why: str() })),
 	},
 });

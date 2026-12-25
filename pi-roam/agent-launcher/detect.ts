@@ -9,7 +9,7 @@ export type Found = "working" | "needs" | "idle" | "shell";
 /** Lines looked at from the bottom: an agent's dialog and status stand there, its answers scroll away above. */
 const BOTTOM = 14;
 
-const SHELL = /^(PS [^>]*>|[^\s@]+@[^\s:]+:.*[$#])\s*$/;
+const SHELL = /^(PS [^>]*>|[^\s@]+@[^\s:]+:.*[$#]|[A-Za-z]:\\[^>]*>|[^\s@]+@\S+ .*%|\S+ ?%)\s*$/;
 
 /** A menu's keys: one to choose and one to leave, by the words the agents have for them. */
 const CHOOSE = /\b(enter|return)\s+(to\s+)?(confirm|select|submit|accept|continue|toggle)\b/i;

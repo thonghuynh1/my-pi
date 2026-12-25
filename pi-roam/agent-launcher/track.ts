@@ -15,6 +15,8 @@ export class Track {
 	#worked = false;
 	#same = 0;
 	#gone = 0;
+	/** Whether the agent tells its state through the bridge: then the screen only says when it is gone. */
+	#told = false;
 
 	/** Takes what the screen says; answers `gone` once the agent left its terminal to the shell. */
 	take(found: Found): "gone" | undefined {
@@ -24,6 +26,7 @@ export class Track {
 		}
 		this.#gone = 0;
 		this.#shown = true;
+		if (this.#told) return undefined;
 		if (found === "idle") {
 			if (this.state !== "working" && this.state !== "needs") return undefined;
 			this.#same += 1;
@@ -36,6 +39,15 @@ export class Track {
 		if (found === "working") this.#worked = true;
 		this.state = found;
 		return undefined;
+	}
+
+	/** The agent said what it is doing: so it is, whatever its screen shows, until it says otherwise or is gone. */
+	told(state: AgentState): void {
+		this.#told = true;
+		this.#shown = true;
+		this.#same = 0;
+		this.#worked = state === "working";
+		this.state = state;
 	}
 
 	/** The person looked at it. */

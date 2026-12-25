@@ -15,8 +15,20 @@
 	min-inline-size: 0;
 }
 
-.tab :is([data-terminals-splitter], [data-terminals-splitter] + *) {
-	display: none;
+/* A new Rex terminal tab: what to start in it. */
+.pick {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small, 8px);
+	inline-size: min(32rem, 100%);
+	padding: 16px;
+	overflow: auto;
+}
+
+.pickTitle {
+	margin: 0;
+	font: var(--semantic-typography-ui-primary);
+	font-weight: 600;
 }
 
 .heading {
@@ -203,4 +215,34 @@
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
 	font-size: 11.5px;
+}
+
+/* A Rex terminal: its screen fills the box, a status line above it until it is live. */
+.rex {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-block-size: 0;
+	min-inline-size: 0;
+	background: var(--semantic-color-background-primary, #2e3440);
+	color: var(--semantic-color-text-primary, #d8dee9);
+}
+
+.rexStatus {
+	margin: 0;
+	padding: 6px 10px;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.rexScreen {
+	flex: 1;
+	min-block-size: 0;
+	min-inline-size: 0;
+	padding: 6px 8px;
+	overflow: hidden;
+}
+
+.row[aria-current="true"] {
+	background: var(--semantic-color-background-secondary, #3b4252);
 }

@@ -16,6 +16,7 @@ const tell: Caller = {
 		toldMain.push(text);
 		return true;
 	},
+	readChat: async (limit) => [{ author: "Me", text: `read ${limit}` }],
 };
 
 it("answers initialize with the client's protocol and lists pi_status", async () => {
@@ -27,7 +28,7 @@ it("answers initialize with the client's protocol and lists pi_status", async ()
 	const list = (await answer({ id: 2, method: "tools/list" }, tell)) as { result: { tools: { name: string }[] } };
 	assert.deepEqual(
 		list.result.tools.map((tool) => tool.name),
-		["pi_status", "pi_tell_main"],
+		["pi_status", "pi_read_chat", "pi_tell_main"],
 	);
 	assert.equal(await answer({ method: "notifications/initialized" }, tell), undefined);
 });
@@ -44,7 +45,7 @@ it("tells the state a pi_status call names, and refuses one it does not know", a
 	assert.deepEqual(told, ["needs", "done"]);
 	const gone = (await answer(
 		{ id: 4, method: "tools/call", params: { name: "pi_status", arguments: { state: "working" } } },
-		{ status: async () => false, tellMain: async () => false },
+		{ status: async () => false, tellMain: async () => false, readChat: async () => undefined },
 	)) as { result: { isError: boolean } };
 	assert.equal(gone.result.isError, true);
 });
@@ -119,4 +120,28 @@ it("answers malformed calls with errors, and knows no tool by an inherited name"
 it("refuses a path the shells can't quote, so the agent starts unconnected", async () => {
 	const shim = { command: "/home/o'neil/node", args: ["/home/o'neil/.pi-agent-launcher/pi-bridge.mjs", "block:01ab"] };
 	await assert.rejects(connected("codex", shim, async () => "x"), /quote/);
+});
+
+it("reads the session's chat for the agent, 20 messages unless it asks, never more than 50", async () => {
+	const call = (args: object) =>
+		answer({ id: 7, method: "tools/call", params: { name: "pi_read_chat", arguments: args } }, tell) as Promise<{
+			result: { content: { text: string }[] };
+		}>;
+	assert.equal((await call({})).result.content[0]?.text, "Me: read 20");
+	assert.equal((await call({ limit: 500 })).result.content[0]?.text, "Me: read 50");
+});
+
+it("cuts a long chat to fit one answer, keeping the newest messages", async () => {
+	const { fit } = await import("../bridge-chat.ts");
+	const long = Array.from({ length: 30 }, (_, i) => ({ author: "A", text: `${i}`.padEnd(3000, "x") }));
+	const kept = fit(long);
+	assert.equal(kept.at(-1)?.text.startsWith("29"), true);
+	assert.ok(kept.every((line) => line.text.length <= 2001));
+	assert.ok(kept.reduce((sum, line) => sum + line.text.length, 0) <= 24_000);
+});
+
+it("reads an agent's message in the chat without the how-to-answer line added for the main agent", async () => {
+	const { toMain, withoutHint } = await import("../talk.ts");
+	assert.equal(withoutHint(toMain("Codex", "tests pass")), "tests pass");
+	assert.equal(withoutHint("plain words (From me)"), "plain words (From me)");
 });

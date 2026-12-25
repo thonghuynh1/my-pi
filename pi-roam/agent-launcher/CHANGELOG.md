@@ -8,6 +8,7 @@
 
 ### Added
 
+- `pi_read_chat` on the bridge: an agent reads its session's newest messages as plain text (its own session only).
 - Pi CLI (through an extension, `-e pi-mcp.mjs`) and Antigravity (one kept entry in `~/.gemini/config/mcp_config.json`) start connected to the bridge too.
 - A session's main agent and its Rex terminals' agents talk: `rex_agents__list` and `rex_agents__send` for the main agent, `pi_tell_main` on the bridge for the others.
 - A bridge to Pi for the agents it starts: an MCP server at `/x/tp.agent-launcher/mcp` with `pi_status` (working, needs you, done), which sets the agent's state in the sidebar past what its screen shows. Each terminal gets a key of its own in `~/.pi-agent-launcher/keys`, reached through a stdio shim (`pi-bridge.mjs`); Claude Code and Codex are started connected to it. The key is never typed or shown.

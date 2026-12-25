@@ -22,7 +22,8 @@ Pi's computer (`rex server install --user` starts it at sign-in).
 
 The agents the launcher starts can use Pi through an MCP server, `/x/tp.agent-launcher/mcp` (Streamable HTTP, on
 Pi's own address). Its tools: `pi_status` (`working`, `needs_you` or `done`: the agent's row in the sidebar shows it, and
-from then on its screen only tells when it has left) and `pi_tell_main` (below).
+from then on its screen only tells when it has left) `pi_read_chat` (the session's newest messages, the people's, the main agent's answers and the other agents', as plain
+text, so an agent catches up before it acts) and `pi_tell_main` (below).
 
 - Each terminal gets a key of its own, in `~/.pi-agent-launcher/keys/<block>.json` (with the bridge's address). Pi keeps
   only its hash; the file goes when the terminal does. The key is never typed: the command line names the terminal, not its key, so no key shows on screen. Plain shells get none.

@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Http, type HttpResponse, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { readChat } from "./bridge-chat.ts";
 import { keepAgyEntry, PI_EXTENSION, SHIM, writeShim } from "./bridge-files.ts";
 import { agentLauncherPlugin } from "./plugin.ts";
 import { toMain } from "./talk.ts";
@@ -31,6 +32,8 @@ const STATES = { working: "working", needs_you: "needs", done: "done" } as const
 export type Caller = {
 	status(state: AgentState): Promise<boolean>;
 	tellMain(text: string): Promise<boolean>;
+	/** The session's newest chat messages, oldest first; undefined once the key is no terminal's. */
+	readChat(limit: number): Promise<readonly { author: string; text: string }[] | undefined>;
 };
 
 type Args = Readonly<Record<string, unknown>>;
@@ -58,6 +61,22 @@ const TOOLS: Readonly<Record<string, Tool>> = {
 			const state = STATES[args.state as keyof typeof STATES];
 			if (state === undefined) return [`state must be one of ${Object.keys(STATES).join(", ")}`, true];
 			return (await caller.status(state)) ? [`Pi shows you as ${String(args.state)}.`, false] : GONE;
+		},
+	},
+	pi_read_chat: {
+		description:
+			"Read the newest messages of the Pi Roam session your terminal belongs to: what the person and the session's main agent said (and the other agents' messages), oldest first. Use it to catch up on what was decided before you act.",
+		inputSchema: {
+			type: "object",
+			properties: { limit: { type: "integer", minimum: 1, maximum: 50, description: "How many messages, 20 when left out." } },
+			additionalProperties: false,
+		},
+		run: async (args, caller) => {
+			const asked = typeof args.limit === "number" && Number.isInteger(args.limit) ? args.limit : 20;
+			const lines = await caller.readChat(Math.min(50, Math.max(1, asked)));
+			if (lines === undefined) return GONE;
+			if (lines.length === 0) return ["The session's chat has no messages yet.", false];
+			return [lines.map(({ author, text }) => `${author}: ${text}`).join("\n\n"), false];
 		},
 	},
 	pi_tell_main: {
@@ -95,7 +114,7 @@ export async function answer(rpc: Rpc | null, caller: Caller): Promise<JsonValue
 				capabilities: { tools: {} },
 				serverInfo: { name: SERVER_NAME, version: "0.2.0" },
 				instructions:
-					"You run in a terminal inside a Pi Roam session. Call pi_status with `working` when you start a task, `needs_you` when you wait for the person, and `done` when you finish. Messages from the session's main agent are typed into your terminal; answer one with pi_tell_main only when it needs a reply, never just to acknowledge.",
+					"You run in a terminal inside a Pi Roam session. Call pi_status with `working` when you start a task, `needs_you` when you wait for the person, and `done` when you finish. pi_read_chat reads the session's chat. Messages from the session's main agent are typed into your terminal; answer one with pi_tell_main only when it needs a reply, never just to acknowledge.",
 			});
 		case "ping":
 			return reply(rpc.id, {});
@@ -154,6 +173,11 @@ export function serveBridge(host: FacetHost<PiRoamPrincipal>): void {
 									ctx,
 								);
 								return true;
+							},
+							readChat: async (limit) => {
+								// The session is the key's, never the request's.
+								const { session } = await watch.whose({ token }, ctx);
+								return session === "" ? undefined : readChat(runtime, session as SessionId, limit, ctx);
 							},
 						};
 						const answers = (

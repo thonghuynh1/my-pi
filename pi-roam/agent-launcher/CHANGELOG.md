@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- Copy and paste in a terminal shown in Pi, as Windows Terminal does: Ctrl+C copies the selection (and is still the interrupt with none), Ctrl+Shift+C copies, Ctrl+V pastes, a right click copies the selection or pastes. Shift+drag selects while an agent takes the mouse.
 - An agent telling its state still shows "needs you" when its screen asks for an approval mid-turn, and working again after.
 
 ### Added (earlier)

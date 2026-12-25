@@ -18,6 +18,10 @@ Pi's computer (`rex server install --user` starts it at sign-in).
   something, **Done** once it stopped and you haven't looked, a ring when idle. A click shows its tab. Those whose
   session is out of sight (a folded project) stand in **Agents** at the top while they work, ask or are done.
 
+**Copy and paste** in a terminal shown in Pi works as in Windows Terminal: Ctrl+C copies the selection (with none it is the
+agent's interrupt), Ctrl+Shift+C copies, Ctrl+V pastes, and a right click copies the selection or pastes. While an agent
+takes the mouse (agy, Claude Code), hold Shift to select.
+
 ## The bridge to Pi
 
 The agents the launcher starts can use Pi through an MCP server, `/x/tp.agent-launcher/mcp` (Streamable HTTP, on

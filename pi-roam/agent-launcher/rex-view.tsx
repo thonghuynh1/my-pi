@@ -7,6 +7,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { copyText, keyAction } from "./clipboard.ts";
 import { type RexTerminal, RexTerminals } from "./contract.ts";
 import { SYMBOLS_FAMILY, SYMBOLS_FONT_PATH } from "./font-path.ts";
 import styles from "./launcher.module.css";
@@ -109,6 +110,34 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			theme: { background: "#2e3440", foreground: "#d8dee9", cursor: "#d8dee9" },
 		});
 		answerNothing(term);
+		// Copy and paste as Windows Terminal does (clipboard.ts).
+		const copySelection = () => {
+			const text = term.getSelection();
+			if (text === "") return;
+			void copyText(text);
+			term.clearSelection();
+		};
+		term.attachCustomKeyEventHandler((event) => {
+			const action = keyAction(event, term.hasSelection());
+			if (action === "copy") {
+				event.preventDefault();
+				copySelection();
+				return false;
+			}
+			// The page's paste event reaches xterm's text field, which types it (bracketed, as the agent asked).
+			return action !== "paste";
+		});
+		const rightClick = (event: MouseEvent) => {
+			event.preventDefault();
+			if (term.hasSelection()) return copySelection();
+			navigator.clipboard
+				?.readText()
+				.then((text) => {
+					if (text !== "") term.paste(text);
+				})
+				.catch(() => {});
+		};
+		element.addEventListener("contextmenu", rightClick);
 		const fit = new FitAddon();
 		term.loadAddon(fit);
 		term.open(element);
@@ -231,6 +260,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			stopped = true;
 			clearTimeout(retry);
 			observer.disconnect();
+			element.removeEventListener("contextmenu", rightClick);
 			typed.dispose();
 			socket?.close();
 			term.dispose();

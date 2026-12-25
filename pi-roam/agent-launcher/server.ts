@@ -7,7 +7,7 @@ import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { AGENTS } from "./agents.ts";
 import { attachPath, serveAttach } from "./attach.ts";
 import { bridgeUrl, connected, serveBridge } from "./bridge.ts";
-import { dropFiles, SHIM, writeAgyHooks, writeConfig, writeKey } from "./bridge-files.ts";
+import { dropFiles, SHIM, writeAgyHooks, writeConfig, writeHooks, writeKey } from "./bridge-files.ts";
 import { Installed, type RexRow, type RexTerminal, RexTerminals, RunningAgents, SessionAgents } from "./contract.ts";
 import { fromMain } from "./talk.ts";
 import { serveFont } from "./font.ts";
@@ -88,7 +88,8 @@ export default defineFacet((host) => {
 							const shim = { command: process.execPath, args: [SHIM, terminal] };
 							return await connected(command, shim, {
 								config: (agent, config) => writeConfig(terminal, agent, config),
-								agyHooks: () => writeAgyHooks(terminal, process.execPath),
+								hooks: (agent, events, form) => writeHooks(terminal, agent, events, { direct: form === "direct", shared: form === "shared" }),
+								agyHooks: () => writeAgyHooks(terminal),
 							});
 						} catch (error) {
 							// The agent starts all the same, only not connected to Pi.

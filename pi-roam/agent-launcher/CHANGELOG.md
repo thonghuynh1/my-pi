@@ -8,7 +8,14 @@
 
 ### Added
 
-- Antigravity tells its state through its own hooks (`--add-dir` a per-terminal folder with `.agents/hooks.json`, as tstack does): working when a turn starts, done when it settles, with no tool call of the model's.
+- Every agent tells its state through its own hooks, as tstack does, with no tool call of the model's: Antigravity (`--add-dir` a per-terminal folder with `.agents/hooks.json`), Claude Code (`--settings`; a permission prompt is "needs you"), Codex (`-c hooks…`, one shared wrapper so it trusts it once) and Pi CLI (its extension's `agent_start` / `agent_settled`).
+
+### Fixed
+
+- An agent telling its state still shows "needs you" when its screen asks for an approval mid-turn, and working again after.
+
+### Added (earlier)
+
 - `pi_read_chat` on the bridge: an agent reads its session's newest messages as plain text (its own session only).
 - Pi CLI (through an extension, `-e pi-mcp.mjs`) and Antigravity (one kept entry in `~/.gemini/config/mcp_config.json`) start connected to the bridge too.
 - A session's main agent and its Rex terminals' agents talk: `rex_agents__list` and `rex_agents__send` for the main agent, `pi_tell_main` on the bridge for the others.

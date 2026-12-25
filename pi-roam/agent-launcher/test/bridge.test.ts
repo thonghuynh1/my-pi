@@ -56,24 +56,31 @@ it("starts claude and codex with the shim as their MCP server, and types nothing
 	const config = {
 		config: async (agent: string, value: object) => {
 			written.push([agent, value]);
-			return "/home/me/.pi-agent-launcher/configs/01ab.claude.json";
+			return `/home/me/.pi-agent-launcher/configs/01ab.${agent}.json`;
 		},
-		agyHooks: async () => "/home/me/.pi-agent-launcher/agy/01ab",
+		hooks: async (agent: string, events: readonly string[], form?: string) =>
+			Object.fromEntries(events.map((event) => [event, `${form ?? "wrapper"} ${agent} ${event}`])),
+		agyHooks: async () => "/home/me/.pi-agent-launcher/hooks/01ab",
 	};
 	assert.equal(
 		await connected("codex resume --last", shim, config),
-		`codex -c 'mcp_servers.pi.command="C:/Pi/node.exe"' -c 'mcp_servers.pi.args=["C:/Users/me/.pi-agent-launcher/pi-bridge.mjs","block:01ab"]' resume --last`,
+		`codex -c 'mcp_servers.pi.command="C:/Pi/node.exe"' -c 'mcp_servers.pi.args=["C:/Users/me/.pi-agent-launcher/pi-bridge.mjs","block:01ab"]'` +
+			` -c 'hooks.UserPromptSubmit=[{hooks=[{type="command",command="shared codex UserPromptSubmit",timeout=30}]}]'` +
+			` -c 'hooks.Stop=[{hooks=[{type="command",command="shared codex Stop",timeout=30}]}]' resume --last`,
 	);
 	assert.equal(
 		await connected("claude --continue", shim, config),
-		"claude --mcp-config '/home/me/.pi-agent-launcher/configs/01ab.claude.json' --continue",
+		"claude --mcp-config '/home/me/.pi-agent-launcher/configs/01ab.claude.json' --settings '/home/me/.pi-agent-launcher/configs/01ab.claude-settings.json' --continue",
 	);
-	assert.deepEqual(written, [["claude", { mcpServers: { pi: { type: "stdio", ...shim } } }]]);
+	assert.deepEqual(written[0], ["claude", { mcpServers: { pi: { type: "stdio", ...shim } } }]);
+	const settings = written[1]?.[1] as { hooks: Record<string, unknown> };
+	assert.deepEqual(Object.keys(settings.hooks), ["UserPromptSubmit", "Stop", "Notification"]);
+	assert.deepEqual(settings.hooks.Stop, [{ hooks: [{ type: "command", command: "direct claude Stop", timeout: 30 }] }]);
 	assert.match(
 		await connected("pi --continue", shim, config),
 		/^pi -e '[^']+\/\.pi-agent-launcher\/pi-mcp\.mjs' --pi-roam-block 'block:01ab' --continue$/,
 	);
-	assert.equal(await connected("agy --continue", shim, config), "agy --add-dir '/home/me/.pi-agent-launcher/agy/01ab' --continue");
+	assert.equal(await connected("agy --continue", shim, config), "agy --add-dir '/home/me/.pi-agent-launcher/hooks/01ab' --continue");
 	assert.equal(await connected("", shim, config), "");
 });
 
@@ -88,7 +95,7 @@ it("keeps a state the agent told over what its screen shows, until it is gone", 
 	const track = new Track();
 	track.take("working");
 	track.told("needs");
-	for (const found of ["idle", "idle", "working", "idle"] as const) assert.equal(track.take(found), undefined);
+	for (const found of ["idle", "idle", "idle"] as const) assert.equal(track.take(found), undefined);
 	assert.equal(track.state, "needs");
 	track.told("done");
 	assert.equal(track.state, "done");
@@ -122,7 +129,7 @@ it("answers malformed calls with errors, and knows no tool by an inherited name"
 
 it("refuses a path the shells can't quote, so the agent starts unconnected", async () => {
 	const shim = { command: "/home/o'neil/node", args: ["/home/o'neil/.pi-agent-launcher/pi-bridge.mjs", "block:01ab"] };
-	await assert.rejects(connected("codex", shim, { config: async () => "x", agyHooks: async () => "x" }), /quote/);
+	await assert.rejects(connected("codex", shim, { config: async () => "x", hooks: async () => ({}), agyHooks: async () => "x" }), /quote/);
 });
 
 it("reads the session's chat for the agent, 20 messages unless it asks, never more than 50", async () => {
@@ -147,4 +154,20 @@ it("reads an agent's message in the chat without the how-to-answer line added fo
 	const { toMain, withoutHint } = await import("../talk.ts");
 	assert.equal(withoutHint(toMain("Codex", "tests pass")), "tests pass");
 	assert.equal(withoutHint("plain words (From me)"), "plain words (From me)");
+});
+
+it("lets a told agent's screen show it waiting on a person mid-turn, and going on after, but never end its turn", async () => {
+	const { Track } = await import("../track.ts");
+	const track = new Track();
+	track.told("working");
+	track.take("needs");
+	assert.equal(track.state, "needs");
+	track.take("working");
+	assert.equal(track.state, "working");
+	track.take("idle");
+	track.take("idle");
+	assert.equal(track.state, "working");
+	track.told("done");
+	track.take("needs");
+	assert.equal(track.state, "done");
 });

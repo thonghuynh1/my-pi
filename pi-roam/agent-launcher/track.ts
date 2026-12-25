@@ -15,7 +15,10 @@ export class Track {
 	#worked = false;
 	#same = 0;
 	#gone = 0;
-	/** Whether the agent tells its state through the bridge: then the screen only says when it is gone. */
+	/**
+	 * Whether the agent tells its state through the bridge (its hooks): then its screen says only when it is gone, and when a
+	 * turn it is in waits on a person's answer (no hook says that for every agent) or goes on after it.
+	 */
 	#told = false;
 
 	/** Takes what the screen says; answers `gone` once the agent left its terminal to the shell. */
@@ -26,7 +29,11 @@ export class Track {
 		}
 		this.#gone = 0;
 		this.#shown = true;
-		if (this.#told) return undefined;
+		if (this.#told) {
+			if (found === "needs" && this.state === "working") this.state = "needs";
+			else if (found === "working" && this.state === "needs") this.state = "working";
+			return undefined;
+		}
 		if (found === "idle") {
 			if (this.state !== "working" && this.state !== "needs") return undefined;
 			this.#same += 1;

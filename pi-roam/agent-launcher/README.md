@@ -22,7 +22,7 @@ Pi's computer (`rex server install --user` starts it at sign-in).
 
 The agents the launcher starts can use Pi through an MCP server, `/x/tp.agent-launcher/mcp` (Streamable HTTP, on
 Pi's own address). Its tools: `pi_status` (`working`, `needs_you` or `done`: the agent's row in the sidebar shows it, and
-from then on its screen only tells when it has left) `pi_read_chat` (the session's newest messages, the people's, the main agent's answers and the other agents', as plain
+from then on its screen only tells when it has left or waits on a person; the hooks below send it for them) `pi_read_chat` (the session's newest messages, the people's, the main agent's answers and the other agents', as plain
 text, so an agent catches up before it acts) and `pi_tell_main` (below).
 
 - Each terminal gets a key of its own, in `~/.pi-agent-launcher/keys/<block>.json` (with the bridge's address). Pi keeps
@@ -32,12 +32,23 @@ text, so an agent catches up before it acts) and `pi_tell_main` (below).
   - **Claude Code:** `--mcp-config`, a file per terminal. **Codex:** `-c mcp_servers.pi…`.
   - **Pi CLI:** `-e ~/.pi-agent-launcher/pi-mcp.mjs --pi-roam-block <block>`: an extension adding the MCP server
     `pi_roam` for that run (Pi has no MCP config flag).
-  - **Antigravity:** its state comes from its own hooks (tstack's way): `~/.pi-agent-launcher/agy/<block>/.agents/hooks.json`,
-    given with `--add-dir`, runs the shim's hook mode on `PreInvocation` (working) and `Stop` (done), so it needs no tool
-    call of agy's; nothing goes in the project, and the folder goes with the terminal. For its tools, no per-run option exists, so the server keeps one entry, `pi_roam`, in `~/.gemini/config/mcp_config.json`
+  - **Antigravity:** no per-run option exists, so the server keeps one entry, `pi_roam`, in `~/.gemini/config/mcp_config.json`
     (the shim with no block: it finds its terminal by `REX_BLOCK`). Only that entry is written, the file backed up to
     `mcp_config.json.before-pi-roam` before the first change. Outside Pi's terminals the shim is a server with no tools.
   - Another agent connects by hand with `<node> ~/.pi-agent-launcher/pi-bridge.mjs` as a stdio MCP server.
+- Every agent's state comes from its own lifecycle (tstack's way), not from its model choosing to call `pi_status`: each
+  runs the shim's hook mode, `pi-bridge.mjs hook <event> <block> <agent>`, which tells the bridge. Working when a turn
+  starts, done when it settles; needs you when Claude Code asks for a permission, and for every agent when its screen shows
+  an approval mid-turn. All per run: nothing goes in the project or in the agents' own settings.
+  - **Antigravity:** `PreInvocation` / `Stop`, from `~/.pi-agent-launcher/hooks/<block>/.agents/hooks.json`, the folder given
+    with `--add-dir`.
+  - **Claude Code:** `UserPromptSubmit` / `Stop` / `Notification` (a permission or a question only), from `--settings`, a
+    file per terminal.
+  - **Codex:** `UserPromptSubmit` / `Stop`, from `-c hooks…`. Codex trusts a hook by its command, so its wrappers are one
+    pair for every terminal (`~/.pi-agent-launcher/shared-hooks/`, the terminal read from `REX_BLOCK`): it asks once, "Trust
+    all and continue", and never again (until Pi's Node moves).
+  - **Pi CLI:** `agent_start` / `agent_settled`, from the same extension.
+  - A hook answers its agent whatever happens, so a Pi away never holds a turn up; the files go with the terminal.
 - The shim sends a key only to a Pi on this computer (a loopback address), and the server binds each terminal to its
   session and name before its command is typed.
 - The same on every computer: paths come from the home folder and Pi's Node, worked out where it runs.

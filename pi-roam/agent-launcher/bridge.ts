@@ -196,11 +196,17 @@ export function serveBridge(host: FacetHost<PiRoamPrincipal>): void {
 
 /** How the shim starts: Pi's own Node, the shim, the terminal. */
 export type Stdio = { readonly command: string; readonly args: readonly string[] };
-/** What a terminal's agent may have written for it: an MCP config file, Antigravity's hooks; each answers its path. */
+/** What a terminal's agent may have written for it: an MCP config file, its hooks' commands, Antigravity's hooks folder. */
 export type Files = {
 	config(agent: string, config: object): Promise<string>;
+	hooks(agent: string, events: readonly string[], form?: "direct" | "shared"): Promise<Record<string, string>>;
 	agyHooks(): Promise<string>;
 };
+
+/** Each agent's state comes from its own hooks, not from its model choosing to call pi_status. */
+const CLAUDE_EVENTS = ["UserPromptSubmit", "Stop", "Notification"] as const;
+const CODEX_EVENTS = ["UserPromptSubmit", "Stop"] as const;
+const HOOK_TIMEOUT = 30;
 
 /** A shell word in single quotes: the same in PowerShell, bash, zsh and fish (paths hold no quote). */
 const quoted = (text: string) => {
@@ -211,19 +217,30 @@ const slashed = (path: string) => path.replaceAll("\\", "/");
 
 /** The agents that take an MCP server for one run: what goes after their program, by program. */
 const CONNECT: Readonly<Record<string, (shim: Stdio, files: Files) => Promise<string>>> = {
-	// Its MCP server is the kept entry (keepAgyEntry); its state comes from its own hooks, in a folder of their own.
+	// Its MCP server is the kept entry (keepAgyEntry); its hooks are in a folder of their own.
 	agy: async (_shim, files) => ` --add-dir ${quoted(await files.agyHooks())}`,
-	claude: async (shim, files) =>
-		` --mcp-config ${quoted(await files.config("claude", { mcpServers: { [SERVER_NAME]: { type: "stdio", ...shim } } }))}`,
-	// Pi has no MCP config flag: its extension adds the shim for the run.
+	claude: async (shim, files) => {
+		const commands = await files.hooks("claude", CLAUDE_EVENTS, "direct");
+		const hooks = Object.fromEntries(
+			Object.entries(commands).map(([event, command]) => [event, [{ hooks: [{ type: "command", command, timeout: HOOK_TIMEOUT }] }]]),
+		);
+		const mcp = await files.config("claude", { mcpServers: { [SERVER_NAME]: { type: "stdio", ...shim } } });
+		return ` --mcp-config ${quoted(mcp)} --settings ${quoted(await files.config("claude-settings", { hooks }))}`;
+	},
+	// Pi has no MCP config flag: its extension adds the shim for the run, and tells its events.
 	pi: async (shim) => ` -e ${quoted(slashed(PI_EXTENSION))} --pi-roam-block ${quoted(shim.args[1] ?? "")}`,
-	codex: async (shim) =>
-		[
+	codex: async (shim, files) => {
+		const commands = await files.hooks("codex", CODEX_EVENTS, "shared");
+		return [
 			`mcp_servers.${SERVER_NAME}.command=${JSON.stringify(slashed(shim.command))}`,
 			`mcp_servers.${SERVER_NAME}.args=${JSON.stringify(shim.args.map(slashed))}`,
+			...Object.entries(commands).map(
+				([event, command]) => `hooks.${event}=[{hooks=[{type="command",command=${JSON.stringify(command)},timeout=${HOOK_TIMEOUT}}]}]`,
+			),
 		]
 			.map((setting) => ` -c ${quoted(setting)}`)
-			.join(""),
+			.join("");
+	},
 };
 
 /** Where the bridge is reached on this computer, Pi listening at `at`; none while it does not listen. */

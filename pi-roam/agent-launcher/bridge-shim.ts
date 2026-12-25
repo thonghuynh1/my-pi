@@ -3,14 +3,17 @@
 // `<node> pi-bridge.mjs <block>` (or with REX_BLOCK set, as in every Rex terminal).
 
 export const SHIM_SOURCE = `// pi-bridge: Pi Roam's agent bridge over stdio. Written by the agent-launcher plugin; edits are overwritten.
-// Also, as \\\`pi-bridge.mjs hook <event> <block>\\\`, an Antigravity hook: its turn starting or settling told to Pi.
+// Also, as "pi-bridge.mjs hook <event> <block> [agent]", an agent's hook: its turn starting, settling or waiting on a person
+// told to Pi (agy, Claude Code and Codex run it as their hooks; Pi CLI's extension runs it on its events).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const hooking = process.argv[2] === "hook";
-const block = (hooking ? process.argv[4] : process.argv[2]) || process.env.REX_BLOCK || "";
+// "-" (a hook shared by every terminal): the terminal it runs in, which Rex names in REX_BLOCK.
+const given = hooking ? process.argv[4] : process.argv[2];
+const block = (given && given !== "-" ? given : "") || process.env.REX_BLOCK || "";
 const id = block.replace(/^block:/, "").replace(/[^A-Za-z0-9-]/g, "");
 const root = join(homedir(), ".pi-agent-launcher");
 const file = join(root, "keys", id + ".json");
@@ -41,21 +44,26 @@ const post = (key, body, signal) =>
 		body,
 	});
 
-if (hooking) await hook(process.argv[3] ?? "");
+if (hooking) await hook(process.argv[3] ?? "", process.argv[5] || "agy");
 else serve();
 
-// Antigravity's hooks: what each event tells Pi, and the answer Antigravity waits for (given whatever happens, so a
-// Pi away never holds a turn up).
-async function hook(event) {
-	const states = { PreInvocation: "working", Stop: "done" };
-	const replies = { PreInvocation: {}, Stop: { decision: "" } };
+// The agents' hooks: what each event tells Pi, and the answer the agent waits for (given whatever happens, so a Pi away
+// never holds a turn up). Claude Code's notifications count only when one asks for a person's answer.
+async function hook(event, agent) {
+	const states = { PreInvocation: "working", UserPromptSubmit: "working", agent_start: "working", Stop: "done", agent_settled: "done" };
+	let input = "";
 	await new Promise((resolve) => {
-		process.stdin.on("data", () => {}).on("end", resolve).on("error", resolve);
+		process.stdin.on("data", (chunk) => (input += chunk)).on("end", resolve).on("error", resolve);
 		setTimeout(resolve, 1500);
 	});
+	let payload = {};
+	try {
+		payload = JSON.parse(input) ?? {};
+	} catch {}
+	const asks = /permission_prompt|elicitation_dialog/.test(String(payload.notification_type ?? ""));
+	const state = event === "Notification" ? (asks ? "needs_you" : undefined) : states[event];
 	let told = false;
 	const key = keyOf();
-	const state = states[event];
 	if (key !== undefined && local(key.url) && state !== undefined) {
 		const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "pi_status", arguments: { state } } };
 		try {
@@ -63,11 +71,12 @@ async function hook(event) {
 		} catch {}
 	}
 	try {
-		const folder = join(root, "agy", id);
+		const folder = join(root, "hooks", id);
 		mkdirSync(folder, { recursive: true });
-		writeFileSync(join(folder, "last-hook.json"), JSON.stringify({ event, state: state ?? null, told, at: Date.now() }));
+		writeFileSync(join(folder, "last-hook.json"), JSON.stringify({ agent, event, state: state ?? null, told, at: Date.now() }));
 	} catch {}
-	write(replies[event] ?? {});
+	// Antigravity reads an answer from every hook; the others take silence as "carry on".
+	if (agent === "agy") write(event === "Stop" ? { decision: "" } : {});
 	process.exit(0);
 }
 
@@ -113,15 +122,35 @@ function serve() {
 /** The Pi CLI's extension, written to `~/.pi-agent-launcher/pi-mcp.mjs`: `pi -e <it> --pi-roam-block <block>` adds the
  * shim as the MCP server `pi_roam` for that run only (Pi has no MCP config flag). */
 export const PI_EXTENSION_SOURCE = `// pi-mcp: connects this Pi CLI run to Pi Roam's agent bridge. Written by the agent-launcher plugin; edits are overwritten.
+// Its state goes as the other agents' does: its run starting and settling told through the bridge's hook mode.
+import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+const SHIM = join(homedir(), ".pi-agent-launcher", "pi-bridge.mjs");
+
 export default function (pi) {
 	pi.registerFlag("pi-roam-block", { type: "string" });
+	const block = () => pi.getFlag("pi-roam-block") || process.env.REX_BLOCK;
+	// One after another, so a quick run's "done" never lands before its "working".
+	let last = Promise.resolve();
+	const tell = (event) => {
+		const terminal = block();
+		if (!terminal) return;
+		last = last.then(
+			() =>
+				new Promise((resolve) => {
+					const child = spawn(process.execPath, [SHIM, "hook", event, terminal, "pi"], { stdio: "ignore", windowsHide: true });
+					child.on("exit", resolve).on("error", resolve);
+				}),
+		);
+	};
 	pi.on("session_start", () => {
-		const block = pi.getFlag("pi-roam-block") || process.env.REX_BLOCK;
-		if (!block) return;
-		pi.registerMcpServer("pi_roam", { command: process.execPath, args: [join(homedir(), ".pi-agent-launcher", "pi-bridge.mjs"), block] });
+		const terminal = block();
+		if (!terminal) return;
+		pi.registerMcpServer("pi_roam", { command: process.execPath, args: [SHIM, terminal] });
 	});
+	pi.on("agent_start", () => tell("agent_start"));
+	pi.on("agent_settled", () => tell("agent_settled"));
 }
 `;

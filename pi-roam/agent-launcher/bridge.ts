@@ -47,7 +47,7 @@ const GONE = ["This terminal is no longer Pi's.", true] as const;
 const TOOLS: Readonly<Record<string, Tool>> = {
 	pi_status: {
 		description:
-			"Tell Pi Roam what you are doing, so the person sees it in Pi's sidebar and is called when needed: `working` when you start on a task, `needs_you` when you wait for the person (a question, an approval), `done` when the task is finished.",
+			"Call this at the start and at the end of every task the person gives you, and whenever you wait for them: `working` when you start, `needs_you` when you wait for the person (a question, an approval), `done` when you finish. You run inside Pi Roam, which shows the person your state from this; without it they can't tell you are done.",
 		inputSchema: {
 			type: "object",
 			properties: { state: { type: "string", enum: Object.keys(STATES) } },

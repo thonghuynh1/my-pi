@@ -4,5 +4,5 @@
 	"version": "0.2.0",
 	"title": "Agent launcher",
 	"description": "Starts a terminal agent installed on this computer (Antigravity, Claude Code, Codex, OpenCode, Copilot and others) in a Rex terminal of its own, in a session's or a project's folder, shows in the sidebar what each is doing, and adds Rex terminal to a chat's + menu.",
-	"requires": ["pi.coding", "pi.sessions", "pi.sign-in", "pi.transcript"]
+	"requires": ["pi.coding", "pi.html-widgets", "pi.sessions", "pi.sign-in", "pi.transcript"]
 }

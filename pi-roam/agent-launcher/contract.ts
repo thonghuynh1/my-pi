@@ -10,9 +10,11 @@ import {
 	oneOf,
 	opt,
 	Server,
+	Session,
 	SessionId,
 	type Static,
 	str,
+	ThingId,
 } from "@earendil-works/pi-roam/v1";
 import { agentLauncherPlugin } from "./plugin.ts";
 
@@ -120,4 +122,14 @@ export const SessionAgents = agentLauncherPlugin.remote("session-agents", {
 		/** Stops the session's agent named `name`, closing its Rex terminal and dropping any pending reply. */
 		stop: method(obj({ name: str({ min: 1, max: 60 }) }), obj({ stopped: bool(), why: str() })),
 	},
+});
+
+/** Opens a widget beside the session's chat/terminal, called by the server bridge as root. */
+export const ShowWidget = agentLauncherPlugin.remote("show-widget", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: ({ session }) => Session({ session }),
+	admission: obj({}),
+	state: {},
+	methods: { show: method(obj({ thing: ThingId })) },
 });

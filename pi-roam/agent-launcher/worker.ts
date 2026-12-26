@@ -1,12 +1,33 @@
 // The launcher on a session's worker: the main agent's tools over the session's agents in Rex terminals:
 // `start` to spawn an Antigravity subagent, `list` to see running agents, `send` to follow up, and `stop` to end one.
 
-import { arr, bool, contribute, defineFacet, described, obj, opt, str } from "@earendil-works/pi-roam/v1";
+import {
+	type Admission,
+	type Admit,
+	allow,
+	arr,
+	bool,
+	constant,
+	contribute,
+	defineFacet,
+	deny,
+	described,
+	obj,
+	opt,
+	type PiRoamPrincipal,
+	str,
+} from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { chord, defineExtension } from "@earendil-works/pi-roam/v1/worker";
-import { answered, defineTool, HarnessPlugins, SessionHarness } from "@earendil-works/pi-roam/v1/worker/harness";
-import { SessionAgent, SessionAgents } from "./contract.ts";
+import { answered, defineTool, HarnessPlugins, SessionHarness, Shows } from "@earendil-works/pi-roam/v1/worker/harness";
+import { SessionAgent, SessionAgents, ShowWidget } from "./contract.ts";
 import { agentLauncherPlugin } from "./plugin.ts";
+
+const SERVER: Admission<Record<string, never>> = allow({});
+const NOT_SERVER: Admission<never> = deny("agent launcher: server only");
+
+const serverOnly: Admit<typeof ShowWidget, PiRoamPrincipal> = (_params, principal) =>
+	constant(principal.kind === "server" ? SERVER : NOT_SERVER);
 
 /** The tools' namespace, listed in every request of code mode, so the main agent finds them. */
 const REX_AGENTS = {
@@ -16,6 +37,19 @@ const REX_AGENTS = {
 };
 
 export default defineFacet((host) => {
+	host.serve(
+		ShowWidget,
+		(_params, _principal, _admitted, self) => {
+			const shows = self.get(Shows, {});
+			return {
+				show: async ({ thing }, ctx) => {
+					await shows.show({ thing }, ctx);
+					return null;
+				},
+			};
+		},
+		{ admit: serverOnly },
+	);
 	contribute(host, agentLauncherPlugin.id("talk"), (part) => {
 		const harness = part.registry(SessionHarness);
 

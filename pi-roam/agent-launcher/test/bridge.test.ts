@@ -8,6 +8,7 @@ const URL = "http://127.0.0.1:8799/x/tp.agent-launcher/mcp";
 const told: AgentState[] = [];
 const toldMain: string[] = [];
 const conversations: string[] = [];
+const widgets: { name?: string; html: string; widget?: string; open: boolean }[] = [];
 const tell: Caller = {
 	status: async (state) => {
 		told.push(state);
@@ -22,6 +23,10 @@ const tell: Caller = {
 		conversations.push(id);
 		return true;
 	},
+	widget: async (input) => {
+		widgets.push(input);
+		return { widget: input.widget ?? "w-1", version: input.widget ? 2 : 1, opened: input.open };
+	},
 };
 
 it("answers initialize with the client's protocol and lists pi_status", async () => {
@@ -33,7 +38,7 @@ it("answers initialize with the client's protocol and lists pi_status", async ()
 	const list = (await answer({ id: 2, method: "tools/list" }, tell)) as { result: { tools: { name: string }[] } };
 	assert.deepEqual(
 		list.result.tools.map((tool) => tool.name),
-		["pi_status", "pi_read_chat", "pi_tell_main"],
+		["pi_status", "pi_read_chat", "pi_tell_main", "pi_widget"],
 	);
 	assert.equal(await answer({ method: "notifications/initialized" }, tell), undefined);
 });
@@ -50,7 +55,13 @@ it("tells the state a pi_status call names, and refuses one it does not know", a
 	assert.deepEqual(told, ["needs", "done"]);
 	const gone = (await answer(
 		{ id: 4, method: "tools/call", params: { name: "pi_status", arguments: { state: "working" } } },
-		{ status: async () => false, tellMain: async () => false, readChat: async () => undefined, conversation: async () => false },
+		{
+			status: async () => false,
+			tellMain: async () => false,
+			readChat: async () => undefined,
+			conversation: async () => false,
+			widget: async () => undefined,
+		},
 	)) as { result: { isError: boolean } };
 	assert.equal(gone.result.isError, true);
 });
@@ -184,4 +195,24 @@ it("keeps the conversation agy's hooks send with pi_status, and only a real one"
 	await call({ state: "done", conversation: "not-an-id; rm -rf" });
 	await call({ state: "working" });
 	assert.deepEqual(conversations, ["79f2524b-d7ba-40ef-94d3-aac7c615cfb3"]);
+});
+
+it("creates and updates an HTML widget via pi_widget, and validates required fields", async () => {
+	widgets.length = 0;
+	const call = (args: object) =>
+		answer({ id: 10, method: "tools/call", params: { name: "pi_widget", arguments: args } }, tell) as Promise<{
+			result: { content: { text: string }[]; isError: boolean };
+		}>;
+	const created = await call({ name: "aiNho sessions", html: "<h1>Hi</h1>" });
+	assert.equal(created.result.isError, false);
+	assert.match(created.result.content[0]?.text ?? "", /w-1 \(v1\).*opened/);
+	const updated = await call({ widget: "w-1", html: "<h1>Updated</h1>", open: false });
+	assert.equal(updated.result.isError, false);
+	assert.match(updated.result.content[0]?.text ?? "", /w-1 \(v2\)/);
+	assert.equal((await call({ html: "<h1>No name</h1>" })).result.isError, true);
+	assert.equal((await call({ name: "Empty", html: "   " })).result.isError, true);
+	assert.deepEqual(widgets, [
+		{ name: "aiNho sessions", html: "<h1>Hi</h1>", open: true },
+		{ widget: "w-1", html: "<h1>Updated</h1>", open: false },
+	]);
 });

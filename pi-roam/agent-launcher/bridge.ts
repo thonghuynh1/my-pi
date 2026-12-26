@@ -12,10 +12,12 @@ import {
 	reportError,
 	type SessionId,
 } from "@earendil-works/pi-roam/v1";
+import { WIDGET_BYTES_MAX } from "@earendil-works/pi-roam/v1/html-widgets";
 import { Http, type HttpResponse, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { readChat } from "./bridge-chat.ts";
 import { keepAgyEntry, PI_EXTENSION, SHIM, writeShim } from "./bridge-files.ts";
+import { publishWidget, type WidgetInput, type WidgetOutput } from "./bridge-widget.ts";
 import { agentLauncherPlugin } from "./plugin.ts";
 import { isConversationId } from "./resume.ts";
 import { toMain } from "./talk.ts";
@@ -37,6 +39,8 @@ export type Caller = {
 	tellMain(text: string): Promise<boolean>;
 	/** The session's newest chat messages, oldest first; undefined once the key is no terminal's. */
 	readChat(limit: number): Promise<readonly { author: string; text: string }[] | undefined>;
+	/** Creates or updates an HTML widget in the session; undefined once the key is no terminal's. */
+	widget(input: WidgetInput): Promise<WidgetOutput | undefined>;
 };
 
 type Args = Readonly<Record<string, unknown>>;
@@ -99,6 +103,38 @@ const TOOLS: Readonly<Record<string, Tool>> = {
 			return (await caller.tellMain(text.slice(0, 8000))) ? ["Sent to Pi's main agent.", false] : GONE;
 		},
 	},
+	pi_widget: {
+		description:
+			"Create or update an interactive HTML widget in your Pi Roam session and open it beside the chat/terminal (no LLM call needed). Pass `name` and full HTML `html` (inline CSS/JS; https CDN resources allowed) to create a new widget, or pass `widget` (id from an earlier call) and `html` to write a new version.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				name: { type: "string", minLength: 1, maxLength: 200, description: "Widget title (required when creating a new widget)." },
+				html: { type: "string", minLength: 1, maxLength: WIDGET_BYTES_MAX, description: "Complete HTML document." },
+				widget: { type: "string", minLength: 1, maxLength: 120, description: "Existing widget id to update; omit to create a new widget." },
+				open: { type: "boolean", description: "Open the widget beside the session (default true)." },
+			},
+			required: ["html"],
+			additionalProperties: false,
+		},
+		run: async (args, caller) => {
+			const html = typeof args.html === "string" ? args.html : "";
+			if (html.trim() === "") return ["html must not be empty", true];
+			if (Buffer.byteLength(html, "utf8") > WIDGET_BYTES_MAX) return ["html exceeds 2 MiB limit", true];
+			const widget = typeof args.widget === "string" && args.widget.trim() !== "" ? args.widget.trim() : undefined;
+			const name = typeof args.name === "string" && args.name.trim() !== "" ? args.name.trim().slice(0, 200) : undefined;
+			if (widget === undefined && name === undefined) return ["name is required when creating a new widget", true];
+			const open = typeof args.open === "boolean" ? args.open : true;
+			try {
+				const result = await caller.widget({ html, open, ...(name === undefined ? {} : { name }), ...(widget === undefined ? {} : { widget }) });
+				if (result === undefined) return GONE;
+				const shown = result.opened ? " and opened beside the session" : "";
+				return [`Widget ${result.widget} (v${result.version}) saved${shown}.`, false];
+			} catch (error) {
+				return [`Widget failed: ${String((error as Error)?.message ?? error)}`, true];
+			}
+		},
+	},
 };
 
 type Id = string | number | null;
@@ -119,7 +155,7 @@ export async function answer(rpc: Rpc | null, caller: Caller): Promise<JsonValue
 				capabilities: { tools: {} },
 				serverInfo: { name: SERVER_NAME, version: "0.2.0" },
 				instructions:
-					"You run in a terminal inside a Pi Roam session. Call pi_status with `working` when you start a task, `needs_you` when you wait for the person, and `done` when you finish. pi_read_chat reads the session's chat. Messages from the session's main agent are typed into your terminal; answer one with pi_tell_main only when it needs a reply, never just to acknowledge.",
+					"You run in a terminal inside a Pi Roam session. Call pi_status with `working` when you start a task, `needs_you` when you wait for the person, and `done` when you finish. pi_read_chat reads the session's chat. pi_widget creates or updates an interactive HTML widget in the session and opens it beside the chat. Messages from the session's main agent are typed into your terminal; answer one with pi_tell_main only when it needs a reply, never just to acknowledge.",
 			});
 		case "ping":
 			return reply(rpc.id, {});
@@ -186,6 +222,10 @@ export function serveBridge(host: FacetHost<PiRoamPrincipal>): void {
 								// The session is the key's, never the request's.
 								const { session } = await watch.whose({ token }, ctx);
 								return session === "" ? undefined : readChat(runtime, session as SessionId, limit, ctx);
+							},
+							widget: async (input) => {
+								const { session } = await watch.whose({ token }, ctx);
+								return session === "" ? undefined : publishWidget(runtime, session as SessionId, input, ctx);
 							},
 						};
 						const answers = (

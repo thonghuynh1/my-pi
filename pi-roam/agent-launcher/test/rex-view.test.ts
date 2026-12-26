@@ -9,6 +9,8 @@ import {
 	MAX_USER_FONT_SIZE,
 	MIN_USER_FONT_SIZE,
 	restoredScroll,
+	smoothStep,
+	wheelPixels,
 } from "../viewport.ts";
 
 it("treats hidden or zero-sized containers as not laid out", () => {
@@ -43,4 +45,13 @@ it("filters mouse-tracking DECSET modes while preserving non-mouse modes like br
 	assert.deepEqual(filterMouseModes([2004]), { swallow: false, keep: [2004] });
 	assert.deepEqual(filterMouseModes([1000]), { swallow: true, keep: [] });
 	assert.deepEqual(filterMouseModes([1000, 1002, 2004]), { swallow: true, keep: [2004] });
+});
+
+it("converts wheel deltas across pixel, line, and page modes and eases smoothly toward target", () => {
+	assert.equal(wheelPixels(120, 0, 16, 40), 120);
+	assert.equal(wheelPixels(3, 1, 16, 40), 48);
+	assert.equal(wheelPixels(1, 2, 16, 40), 640);
+	const mid = smoothStep(0, 100, 16, 55);
+	assert.ok(mid > 15 && mid < 35);
+	assert.equal(smoothStep(99.7, 100, 16, 55), 100);
 });

@@ -1,8 +1,26 @@
-export const DEFAULT_FONT_SIZE = 13;
+export const DEFAULT_FONT_SIZE = 14;
 export const MIN_USER_FONT_SIZE = 9;
 export const MAX_USER_FONT_SIZE = 22;
 
 const MOUSE_TRACKING_MODES = new Set([1000, 1002, 1003]);
+const WHEEL_LINE_MODE = 1;
+const WHEEL_PAGE_MODE = 2;
+
+/** Converts a DOM `WheelEvent` delta into pixels for the terminal viewport. */
+export function wheelPixels(deltaY: number, deltaMode: number, rowHeight: number, rows: number): number {
+	if (deltaMode === WHEEL_LINE_MODE) return deltaY * rowHeight;
+	if (deltaMode === WHEEL_PAGE_MODE) return deltaY * rowHeight * rows;
+	return deltaY;
+}
+
+/** Advances a smooth scroll position toward `target` using frame-rate-independent exponential decay. */
+export function smoothStep(current: number, target: number, dtMs: number, tauMs = 55): number {
+	const diff = target - current;
+	if (Math.abs(diff) < 0.5) return target;
+	const dt = Math.max(0, Math.min(dtMs, 100));
+	const next = current + diff * (1 - Math.exp(-dt / tauMs));
+	return Math.abs(target - next) < 0.5 ? target : next;
+}
 
 /** Clamps a user-chosen terminal font size to the supported range. */
 export function clampFontSize(size: number): number {

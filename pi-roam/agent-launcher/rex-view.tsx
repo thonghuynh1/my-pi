@@ -23,6 +23,8 @@ import {
 	MAX_USER_FONT_SIZE,
 	MIN_USER_FONT_SIZE,
 	restoredScroll,
+	smoothStep,
+	wheelPixels,
 } from "./viewport.ts";
 import { XTERM_CSS } from "./xterm-style.ts";
 
@@ -136,6 +138,7 @@ type Kept = {
 	status: Status;
 	reportUi: (ui: UiState) => void;
 	ui: UiState;
+	reportFontSize: (size: number) => void;
 	/** The showing view's way to ask for the socket. */
 	attach: () => Promise<{ kind: string; value?: { url: string }; error?: unknown }>;
 	hidden: boolean;
@@ -178,6 +181,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			known.attach = attach as Kept["attach"];
 			known.report = setStatus;
 			known.reportUi = setUi;
+			known.reportFontSize = setFontSizeState;
 			known.setFontSize(latestSize);
 			known.show(element);
 			return () => known.hide();
@@ -193,6 +197,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			status: { kind: "connecting" },
 			reportUi: setUi,
 			ui: INITIAL_UI,
+			reportFontSize: setFontSizeState,
 			attach: attach as Kept["attach"],
 			hidden: false,
 			show,
@@ -230,7 +235,9 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			cursorWidth: 2,
 			fontFamily: FONTS,
 			fontSize: baseFontSize,
-			lineHeight: 1.24,
+			fontWeight: "400",
+			fontWeightBold: "600",
+			lineHeight: 1.06,
 			scrollback: 10_000,
 			theme: { ...DEFAULT_THEME },
 		});
@@ -327,6 +334,17 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		let linesAboveBottom = 0;
 		let needsRestore = false;
 		let scrollFrame: number | undefined;
+		let wheelFrame: number | undefined;
+		let wheelTarget: number | undefined;
+		let wheelCurrent = 0;
+		let wheelLastTime = 0;
+		const stopWheel = () => {
+			if (wheelFrame !== undefined) {
+				cancelAnimationFrame(wheelFrame);
+				wheelFrame = undefined;
+			}
+			wheelTarget = undefined;
+		};
 		const captureScroll = () => {
 			if (view.hidden || needsRestore || !isLaidOut(host)) return;
 			linesAboveBottom = Math.max(0, term.buffer.active.baseY - term.buffer.active.viewportY);
@@ -335,8 +353,54 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		const scrolled = term.onScroll(captureScroll);
 		const viewport = host.querySelector<HTMLElement>(".xterm-viewport");
 		viewport?.addEventListener("scroll", captureScroll, { passive: true });
+		viewport?.addEventListener("pointerdown", stopWheel, { passive: true });
+		term.attachCustomWheelEventHandler((event) => {
+			if (event.ctrlKey) {
+				event.preventDefault();
+				if (event.deltaY !== 0) {
+					const next = clampFontSize(baseFontSize + (event.deltaY < 0 ? 1 : -1));
+					writeFontSize(next);
+					view.reportFontSize(next);
+					setFontSize(next);
+				}
+				return false;
+			}
+			if (event.shiftKey || event.deltaY === 0 || viewport === null) return true;
+			const maxScroll = viewport.scrollHeight - viewport.clientHeight;
+			if (maxScroll <= 0) return true;
+			event.preventDefault();
+			const rowHeight = viewport.clientHeight / Math.max(1, term.rows);
+			const deltaPx = wheelPixels(event.deltaY, event.deltaMode, rowHeight, term.rows);
+			if (wheelTarget === undefined) {
+				wheelCurrent = viewport.scrollTop;
+				wheelTarget = wheelCurrent;
+			}
+			wheelTarget = Math.max(0, Math.min(maxScroll, wheelTarget + deltaPx));
+			if (wheelFrame === undefined) {
+				wheelLastTime = performance.now();
+				const step = (now: number) => {
+					wheelFrame = undefined;
+					if (stopped || view.hidden || wheelTarget === undefined) {
+						wheelTarget = undefined;
+						return;
+					}
+					const dt = now - wheelLastTime;
+					wheelLastTime = now;
+					wheelCurrent = smoothStep(wheelCurrent, wheelTarget, dt);
+					viewport.scrollTop = wheelCurrent;
+					if (wheelCurrent === wheelTarget) {
+						wheelTarget = undefined;
+						return;
+					}
+					wheelFrame = requestAnimationFrame(step);
+				};
+				wheelFrame = requestAnimationFrame(step);
+			}
+			return false;
+		});
 		const applyScroll = () => {
 			if (stopped || view.hidden || !isLaidOut(host)) return false;
+			stopWheel();
 			const target = restoredScroll(
 				term.buffer.active.baseY,
 				linesAboveBottom,
@@ -351,6 +415,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			return true;
 		};
 		function jumpToBottom(): void {
+			stopWheel();
 			linesAboveBottom = 0;
 			needsRestore = false;
 			applyScroll();
@@ -527,12 +592,14 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			needsRestore = true;
 			clearTimeout(retry);
 			retry = undefined;
+			stopWheel();
 			if (scrollFrame !== undefined) {
 				cancelAnimationFrame(scrollFrame);
 				scrollFrame = undefined;
 			}
 			view.report = () => undefined;
 			view.reportUi = () => undefined;
+			view.reportFontSize = () => undefined;
 			observer.disconnect();
 			host.remove();
 			expiry = setTimeout(dispose, KEEP_MS);
@@ -553,10 +620,12 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			clearTimeout(retry);
 			clearTimeout(expiry);
 			clearTimeout(copiedTimer);
+			stopWheel();
 			if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
 			observer.disconnect();
 			host.removeEventListener("contextmenu", rightClick);
 			viewport?.removeEventListener("scroll", captureScroll);
+			viewport?.removeEventListener("pointerdown", stopWheel);
 			host.remove();
 			selectionChanged.dispose();
 			scrolled.dispose();

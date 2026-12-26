@@ -3,8 +3,9 @@
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import styles from "./cockpit.module.css";
-import type { Plan, Stage } from "./contract.ts";
+import type { Live, Plan, Stage } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { isFresh } from "./summary.ts";
 
 const STAGES: readonly Stage[] = ["grill", "plan", "build", "verify", "done"];
 /** How long a number that changed stays marked. */
@@ -42,6 +43,7 @@ export function Glance({
 			) : (
 				<h2 className={styles.title}>{plan.title}</h2>
 			)}
+			{plan.live === undefined ? null : <LiveLine live={plan.live} />}
 			<ol className={styles.stages}>
 				{STAGES.map((stage, index) => (
 					<li
@@ -165,25 +167,64 @@ function Marked({
 	);
 }
 
-/** The file changed last and how long ago, told anew as time passes. */
-function Changed({ plan }: { readonly plan: Plan }) {
-	const { t } = useMessages(messages);
+/** Renders again every so often, for the times told as "so long ago". */
+function useTick(): void {
 	const [, tick] = useState(0);
 	useEffect(() => {
 		const timer = setInterval(() => tick((count) => count + 1), TICK_MS);
 		return () => clearInterval(timer);
 	}, []);
-	const { file, at } = plan.changed;
-	if (file === "") return null;
-	const minutes = Math.floor((Date.now() - at) / 60_000);
-	const ago =
-		minutes < 1
+}
+
+/** How long ago `at` was, in words. */
+function useAgo(): (at: number) => string {
+	const { t } = useMessages(messages);
+	return (at) => {
+		const minutes = Math.floor((Date.now() - at) / 60_000);
+		return minutes < 1
 			? t("now")
 			: minutes < 60
 				? t("minutes", minutes)
 				: minutes < 48 * 60
 					? t("hours", Math.floor(minutes / 60))
 					: t("days", Math.floor(minutes / 1440));
+	};
+}
+
+/** What the agent building the plan does now, in its stage's colour, grey once old; its last steps under it. */
+function LiveLine({ live }: { readonly live: Live }) {
+	const { t } = useMessages(messages);
+	useTick();
+	const ago = useAgo();
+	const line = [live.agent, live.stepTitle, live.stage, ago(live.at)].join(" · ");
+	return (
+		<Marked className={styles.live} of={`${live.at}`}>
+			<details data-cockpit-live={live.stage} data-stale={isFresh(live, Date.now()) ? undefined : true}>
+				<summary title={live.model}>
+					<span className={styles.liveTag}>{t("live")}</span> {line}
+					{live.note === "" ? null : <span className={styles.liveNote}> — {live.note}</span>}
+				</summary>
+				<ol className={styles.liveHistory}>
+					{live.history.map((entry) => (
+						<li data-cockpit-live={entry.stage} key={`${entry.at}:${entry.stage}:${entry.step}`}>
+							{[ago(entry.at), entry.stage, entry.stepTitle].join(" · ")}
+							{entry.note === "" ? null : ` — ${entry.note}`}
+							{entry.commit === undefined ? null : <code> {entry.commit.slice(0, 7)}</code>}
+						</li>
+					))}
+				</ol>
+			</details>
+		</Marked>
+	);
+}
+
+/** The file changed last and how long ago, told anew as time passes. */
+function Changed({ plan }: { readonly plan: Plan }) {
+	const { t } = useMessages(messages);
+	useTick();
+	const ago = useAgo()(plan.changed.at);
+	const { file, at } = plan.changed;
+	if (file === "") return null;
 	return (
 		<Marked className={styles.changed} of={at}>
 			{t("changed", file, ago)}

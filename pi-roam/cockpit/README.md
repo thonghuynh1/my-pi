@@ -6,15 +6,23 @@ cockpit shows below it. Both follow the files as the agent writes them.
 
 - Opens by itself once a session, where the session's repo has a `plan.spec.json` under `.scratch/` and one of its plans
   changed in the last 7 days. Closed, it stays closed; **+ → Cockpit** opens it again.
-- Shows the plan changed last; the menu at its top picks another.
+- Shows the plan changed last; the menu at its top picks another. A plan whose agent said what it does in the last 10
+  minutes comes first.
+- **Live**: while a subagent builds a plan, a line at the top says what it does now, from `live.json` beside
+  `plan.spec.json` (code-viewer's `projections live <dir> --agent <name> --step <id> --stage <stage> [--note <text>]`
+  writes it): `<agent> · <step title> · <stage> · <age> — <note>`, in the stage's colour (explore, edit, test, commit,
+  review, blocked, done), grey once older than 10 minutes. Open it for its last 5 entries. code-viewer's Working flow
+  shows the same in its **Live** view.
 - In a git worktree it reads the worktree's `.scratch/` or the main checkout's, whichever changed last.
-- A decision picked in the cockpit is written to `plan.decisions.json`, as in code-viewer. Nothing else is written.
+- A decision picked in the cockpit is written to `plan.decisions.json`, as in code-viewer. Nothing else is written;
+  `live.json` is only read.
 
 ## Needs
 
 A checkout of code-viewer with `app/modules/projections`, built (`pnpm build`): `COCKPIT_CODE_VIEWER`, else the first of
 `F:/MyWork/code-viewer`, `C:/Hackathon/code-viewer` that has it. Its Working flow lens (steps, rules, decisions,
-evidence, before/after) needs code-viewer `main` from 2026-12-26 or later.
+evidence, before/after) needs code-viewer `main` from 2026-12-26 or later; its Live view and `projections live` need
+code-viewer from 2026-12-26 evening (`680ae3e`) or later, rebuilt.
 
 For the note that the cockpit is behind the ledger (grill and plan stages only): hackathon-grill-me built, for
 `dist/formal/flow-cli.js check-cockpit`: `COCKPIT_FLOW_CLI`, else `F:/MyWork/PrecioHackathon/hackathon-grill-me` or

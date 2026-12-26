@@ -187,3 +187,69 @@
 	font: var(--semantic-typography-ui-secondary);
 	font-weight: 600;
 }
+
+/* The agent at work: a line in its stage's colour, its last steps folded under it. */
+.live details {
+	--cockpit-live: var(--semantic-color-background-fill-primary-information);
+	padding: 6px 8px;
+	border-inline-start: 3px solid var(--cockpit-live);
+	border-radius: 4px;
+	background: var(--semantic-color-background-fill-secondary-information);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.live summary {
+	cursor: pointer;
+}
+
+.live [data-cockpit-live="explore"],
+.liveHistory [data-cockpit-live="explore"] {
+	--cockpit-live: var(--semantic-color-text-secondary);
+}
+
+.live [data-cockpit-live="test"],
+.live [data-cockpit-live="review"],
+.liveHistory [data-cockpit-live="test"],
+.liveHistory [data-cockpit-live="review"] {
+	--cockpit-live: var(--semantic-color-background-fill-primary-warning);
+}
+
+.live [data-cockpit-live="commit"],
+.live [data-cockpit-live="done"],
+.liveHistory [data-cockpit-live="commit"],
+.liveHistory [data-cockpit-live="done"] {
+	--cockpit-live: var(--semantic-color-background-fill-primary-positive);
+}
+
+.live [data-cockpit-live="blocked"],
+.liveHistory [data-cockpit-live="blocked"] {
+	--cockpit-live: var(--semantic-color-background-fill-primary-negative);
+}
+
+.live details[data-stale] {
+	--cockpit-live: var(--semantic-color-border-secondary);
+	background: none;
+	color: var(--semantic-color-text-secondary);
+}
+
+.liveTag {
+	padding: 0 6px;
+	border-radius: 8px;
+	background: var(--cockpit-live);
+	color: var(--semantic-color-background-canvas);
+	font-weight: 600;
+}
+
+.liveNote {
+	color: var(--semantic-color-text-secondary);
+}
+
+.liveHistory {
+	margin: 6px 0 0;
+	padding-inline-start: 18px;
+	color: var(--semantic-color-text-secondary);
+}
+
+.liveHistory li::marker {
+	color: var(--cockpit-live);
+}

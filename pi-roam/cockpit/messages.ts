@@ -11,6 +11,7 @@ export const messages = cockpitPlugin.messages({
 		unavailable: "The cockpit shows for this Pi's owner only.",
 		failed: "code-viewer's cockpit could not be shown.",
 		pick: "Plan",
+		live: "Live",
 		grill: "Grill",
 		plan: "Plan",
 		build: "Build",

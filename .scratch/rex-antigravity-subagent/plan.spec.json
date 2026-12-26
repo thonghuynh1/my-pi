@@ -1,0 +1,410 @@
+{
+  "behavior": {
+    "unchanged": []
+  },
+  "decisions": [
+    {
+      "axis": "",
+      "id": "D1",
+      "kind": "design",
+      "options": [
+        {
+          "effect": "",
+          "id": "hijack-subagents",
+          "label": "Intercept pi__subagents__tools__* (spawn/send/list/stop) for antigravity/* via hooks"
+        },
+        {
+          "effect": "",
+          "id": "rex-routed",
+          "label": "Share subagents.default = antigravity/* and route spawns via rex_agents__start/send/stop"
+        }
+      ],
+      "question": "In Pi Roam, should Antigravity spawns hijack built-in pi__subagents__tools__* hooks or route cleanly through rex_agents__* while sharing subagents.default?",
+      "status": "decided",
+      "choice": "rex-routed"
+    },
+    {
+      "axis": "",
+      "id": "D2",
+      "kind": "design",
+      "options": [
+        {
+          "effect": "",
+          "id": "stop-hook",
+          "label": "Stop hook stdin payload text"
+        },
+        {
+          "effect": "",
+          "id": "result-file",
+          "label": "Prompt-instructed output file"
+        },
+        {
+          "effect": "",
+          "id": "transcript",
+          "label": "Read transcriptPath on Stop (tstack precedent)"
+        }
+      ],
+      "question": "Does Antigravity's Stop hook carry the final answer text on stdin, or should answers be captured via an output file, transcript read, or pi_tell_main?",
+      "status": "decided",
+      "choice": "transcript"
+    },
+    {
+      "axis": "",
+      "id": "D3",
+      "kind": "design",
+      "options": [
+        {
+          "effect": "",
+          "id": "print-stream",
+          "label": "Uniform agy -p stream-json + --dangerously-skip-permissions + --conversation follow-ups"
+        },
+        {
+          "effect": "",
+          "id": "interactive-cli",
+          "label": "Interactive agy CLI or ACP with per-role permission branching"
+        }
+      ],
+      "question": "How should Pi CLI run agy as a normal CLI subprocess (agy -p stream-json vs interactive), handle tool approvals without Rex, and resume follow-ups?",
+      "status": "decided",
+      "choice": "print-stream"
+    },
+    {
+      "axis": "",
+      "id": "D4",
+      "kind": "design",
+      "options": [
+        {
+          "effect": "",
+          "id": "hook-delivery",
+          "label": "Option A: Stop hook writes reply.json + AgentWatch 1.5s reconciler + idle-only send"
+        },
+        {
+          "effect": "",
+          "id": "continue-hook",
+          "label": "Option C: Queue follow-ups via Stop hook continue response"
+        }
+      ],
+      "question": "In Pi Roam Rex terminals, how should Stop-reply delivery dedupe with pi_tell_main, send follow-ups, stop running subagents, and recover across Rex/Pi restarts?",
+      "status": "decided",
+      "choice": "hook-delivery"
+    },
+    {
+      "axis": "",
+      "id": "D5",
+      "kind": "design",
+      "options": [
+        {
+          "effect": "",
+          "id": "shared-folder",
+          "label": "Individual Antigravity models + thinking level; session folder default with optional override"
+        },
+        {
+          "effect": "",
+          "id": "worktree",
+          "label": "Isolated git worktree per concurrent subagent"
+        }
+      ],
+      "question": "Which antigravity/<model> entries appear in Settings & /subagents, and do concurrent subagents default to session folder or worktrees?",
+      "status": "decided",
+      "choice": "shared-folder"
+    }
+  ],
+  "meta": {
+    "baseRef": "c8a2a2a38a87f229ad2d7f51aaaf330510be09d2",
+    "feature": "rex-antigravity-subagent",
+    "id": "rex-antigravity-subagent",
+    "publishState": "draft",
+    "repos": [
+      "my-pi"
+    ],
+    "schemaVersion": "0.1",
+    "targets": [
+      {
+        "entryFile": "src/index.ts",
+        "id": "my-pi",
+        "label": "my-pi",
+        "stack": "typescript"
+      }
+    ],
+    "title": "Rex-Backed Antigravity Subagent",
+    "updatedAt": "2026-12-26T18:07:30.064Z",
+    "grillTurn": "Walkthrough",
+    "stageLabel": "Grill"
+  },
+  "references": [],
+  "plan": {
+    "steps": [
+      {
+        "status": "in-progress",
+        "id": "PI-ROAM-REX-SUBAGENT",
+        "modules": [],
+        "summary": "End-to-end Pi Roam vertical slice: pick an individual Antigravity model + thinking level in Settings (`Subagents' default model`), route main-agent spawns to `rex_agents__start` (blocking accidental built-in `spawn` with",
+        "title": "[my-pi] Shared Antigravity catalog, Pi Roam Settings/routing, and Rex subagent lifecycle",
+        "walkingSkeleton": true
+      },
+      {
+        "status": "done",
+        "id": "PI-CLI-AGY-RUNNER",
+        "modules": [],
+        "summary": "End-to-end Pi CLI vertical slice: expose individual `antigravity/<model>` entries with thinking-level selection in `/subagents-model`, verify `extensions/account.ts` preserves `antigravity/*` defaults cleanly, and short-",
+        "title": "[my-pi] Pi CLI Antigravity model picker and normal-CLI `agy -p` subagent backend"
+      }
+    ],
+    "incidents": [
+      {
+        "forks": [
+          {
+            "guardActor": "Pi Roam Routing Seam",
+            "guardSummary": "One owner handles spawn, list, send, and stop consistently.",
+            "harm": "Built-in subagents registry says 'unknown subagent' and the tab is orphaned from follow-up/stop.",
+            "key": "split-registry",
+            "label": "Hijack spawn without full subagent registry",
+            "leftFrames": [
+              {
+                "action": "Looks up 'agy-1' in core subagent table",
+                "actor": "Pi Roam Core Subagents",
+                "effect": "Fails: no such built-in subagent; Rex tab keeps running unsteered",
+                "key": "l1",
+                "diverges": true,
+                "reads": [
+                  "Core subagent table has only Pi-provider children"
+                ],
+                "tone": "bad"
+              }
+            ],
+            "leftLabel": "Half-intercepted built-in spawn",
+            "leftProvenance": "guard-removed",
+            "rightFrames": [
+              {
+                "action": "Routes follow-up or stop to the Rex terminal block",
+                "actor": "Agent Launcher + Rex",
+                "effect": "Follow-up lands in agy-1 or terminal closes cleanly",
+                "key": "r1",
+                "diverges": true,
+                "reads": [
+                  "Rex session registry holds block ID & conversationId"
+                ],
+                "tone": "good"
+              }
+            ],
+            "rightLabel": "Consistent ownership (full intercept OR rex_agents__*)",
+            "rightProvenance": "intended",
+            "specRefs": [
+              "D1"
+            ],
+            "triggerEvent": "Main agent calls send(to: 'agy-1') or stop('agy-1')"
+          }
+        ],
+        "id": "pi-roam-seam",
+        "invariantIds": [
+          "INV-001"
+        ],
+        "prefix": [
+          {
+            "action": "Spawns task: refactor usage-footer.ts",
+            "actor": "Main Agent",
+            "effect": "Rex opens agy tab with PreInvocation/Stop hooks",
+            "key": "p1"
+          }
+        ],
+        "question": "When the default subagent is antigravity/gemini-4-neon:high and the main agent spawns two tasks in parallel, what happens when it sends a follow-up or stops one?",
+        "title": "Follow-up & stop on a Pi Roam Antigravity subagent"
+      },
+      {
+        "forks": [
+          {
+            "guardActor": "Shared agy Hook Parser",
+            "guardSummary": "Checks hasRunningBackgroundTask(transcript) before delivering final reply.",
+            "harm": "Main agent receives a premature 'done' wake before tests finish.",
+            "key": "bg-still-running",
+            "label": "Background task active at Stop",
+            "leftFrames": [
+              {
+                "action": "Marks subagent done immediately",
+                "actor": "Bridge Hook",
+                "effect": "Main agent wakes up on incomplete work",
+                "key": "l1",
+                "diverges": true,
+                "reads": [
+                  "Stop hook fired"
+                ],
+                "tone": "bad"
+              }
+            ],
+            "leftLabel": "Naive Stop hook",
+            "leftProvenance": "guard-removed",
+            "rightFrames": [
+              {
+                "action": "Reads transcriptPath, sees active background task, holds delivery",
+                "actor": "Shared agy Hook Parser",
+                "effect": "Stays working until final Stop after background task completes",
+                "key": "r1",
+                "diverges": true,
+                "reads": [
+                  "Transcript shows running background task"
+                ],
+                "tone": "good"
+              }
+            ],
+            "rightLabel": "With tstack background-task guard",
+            "rightProvenance": "intended",
+            "specRefs": [
+              "D2"
+            ],
+            "triggerEvent": "Stop hook runs before background task finishes"
+          }
+        ],
+        "id": "premature-stop",
+        "invariantIds": [
+          "INV-002"
+        ],
+        "prefix": [
+          {
+            "action": "Starts long test command in background, yields turn",
+            "actor": "Antigravity (agy)",
+            "effect": "agy fires Stop hook with transcriptPath",
+            "key": "p1"
+          }
+        ],
+        "question": "What stops Pi Roam / Pi CLI from delivering a half-finished answer when agy pauses on a background task?",
+        "title": "Antigravity fires Stop while a background command is still running"
+      },
+      {
+        "forks": [
+          {
+            "guardActor": "Persisted Reply Outbox + Reconciler",
+            "guardSummary": "Stop hook writes turn reply to disk with turn ID; server reconciles undelivered replies once Pi/Rex is back and dedupes per turn.",
+            "harm": "Reply is lost on the floor and main agent waits forever (or double-fires if agy also called pi_tell_main).",
+            "key": "fire-and-forget",
+            "label": "Live bridge POST fails mid-delivery",
+            "leftFrames": [
+              {
+                "action": "POSTs reply to bridge; HTTP fails during Pi restart",
+                "actor": "Stop Hook",
+                "effect": "Hook exits 0 so agy isn't blocked; reply is never delivered",
+                "key": "l1",
+                "diverges": true,
+                "reads": [
+                  "No persisted outbox for finished turns"
+                ],
+                "tone": "bad"
+              }
+            ],
+            "leftLabel": "Fire-and-forget bridge POST",
+            "leftProvenance": "guard-removed",
+            "rightFrames": [
+              {
+                "action": "Reads undelivered turn file on next tick/restart and wakes main once",
+                "actor": "AgentWatch Reconciler",
+                "effect": "Main agent gets the reply exactly once even after restart",
+                "key": "r1",
+                "diverges": true,
+                "reads": [
+                  "Turn reply saved on disk, marked delivered on confirm"
+                ],
+                "tone": "good"
+              }
+            ],
+            "rightLabel": "Persisted turn-id outbox + dedupe",
+            "rightProvenance": "intended",
+            "specRefs": [
+              "D4"
+            ],
+            "triggerEvent": "Pi restarts or HTTP bridge call times out right after Stop"
+          }
+        ],
+        "id": "orphaned-stop-reply",
+        "invariantIds": [
+          "INV-003",
+          "PRG-001"
+        ],
+        "prefix": [
+          {
+            "action": "Finishes refactoring usage-footer.ts",
+            "actor": "Antigravity (agy)",
+            "effect": "Stop hook reads lastReply(transcriptPath)",
+            "key": "p1"
+          }
+        ],
+        "question": "If agy finishes its turn and the live bridge POST fails (or Pi/Rex restarts), how does the main agent still receive the reply without duplicate wakes?",
+        "title": "Stop hook captures reply, then bridge drops or Rex/Pi restarts"
+      },
+      {
+        "forks": [
+          {
+            "guardActor": "Pi CLI agy Mode Policy",
+            "guardSummary": "Explicitly sets agy execution mode (--mode accept-edits / auto / plan) matching subagent type or surfaces clear failure.",
+            "harm": "Headless agy subprocess blocks until timeout or fails unexpectedly.",
+            "key": "headless-hang",
+            "label": "Headless agy pauses on interactive prompt",
+            "leftFrames": [
+              {
+                "action": "Waits for approval on closed/piped stdin",
+                "actor": "agy CLI subprocess",
+                "effect": "Subagent hangs until 30m timeout or rejects every tool call",
+                "key": "l1",
+                "diverges": true,
+                "reads": [
+                  "No Rex terminal attached for human click"
+                ],
+                "tone": "bad"
+              }
+            ],
+            "leftLabel": "Default interactive permissions on headless pipe",
+            "leftProvenance": "guard-removed",
+            "rightFrames": [
+              {
+                "action": "Runs agy -p with explicit --mode (e.g. plan for read-only, accept-edits/auto for coding) + streams output to Herdr mirror",
+                "actor": "Pi CLI agy Runner",
+                "effect": "Runs cleanly, returns final reply + conversationId for follow-ups",
+                "key": "r1",
+                "diverges": true,
+                "reads": [
+                  "Subagent type & mode explicitly chosen"
+                ],
+                "tone": "good"
+              }
+            ],
+            "rightLabel": "Explicit agy --mode matched to subagent scope",
+            "rightProvenance": "intended",
+            "specRefs": [
+              "D3"
+            ],
+            "triggerEvent": "agy asks approval with no human attached to its stdin"
+          }
+        ],
+        "id": "cli-permission-hang",
+        "invariantIds": [
+          "INV-006"
+        ],
+        "prefix": [
+          {
+            "action": "Spawns agy on 'refactor usage-footer.ts' (no Rex tab)",
+            "actor": "Pi CLI subagent",
+            "effect": "agy edits usage-footer.ts and wants to run npm test",
+            "key": "p1"
+          }
+        ],
+        "question": "In Pi CLI (normal CLI, no Rex tab), what happens when an Antigravity subagent tries to edit a file or run a test command?",
+        "title": "Pi CLI spawns agy without a Rex terminal and agy needs permission"
+      }
+    ],
+    "spine": {
+      "deletions": [
+        "Do NOT hijack or spoof Pi Roam's core `pi__subagents__tools__*` (`spawn`/`send`/`list`/`stop`) via `beforeTool`+`afterTool` tricks.",
+        "Do NOT build a `tstack`-style mid-turn `{ decision: \"continue\" }` follow-up queue or a new background daemon in Pi Roam.",
+        "Do NOT extract `~/.gemini` OAuth tokens, wrap `agy` as a raw model proxy, or require Rex in Pi CLI."
+      ],
+      "invariants": [
+        "`INV-001` (D1): When `antigravity/*` is active, an accidental built-in `pi__subagents__tools__spawn` blocks with a redirect instead of running on another account.",
+        "`INV-002` (D2): A turn reply is never captured or delivered while `hasRunningBackgroundTask(transcript)` is true.",
+        "`INV-003` (D4): Each finished turn wakes the main agent at most once, deduped across `Stop` hook and `pi_tell_main`.",
+        "`INV-004` (D4): `rex_agents__send` refuses cleanly whenever the Rex tab is `working` or `needs`, or while an undelivered `reply.json` is still pending for the current turn.",
+        "`INV-005` (D4): Delivered turn count never decreases and advances by at most 1 per step.",
+        "`PRG-001` (D4): A persisted `reply.json` for a non-stopped subagent is always delivered by `AgentWatch` off disk, even after a bridge drop or Rex/Pi restart.",
+        "Deterministic DST seams (D6): injected `clock`, `idGen`, `rexPort`, `bridgePort`, `cliSpawnPort`, and real temp-dir FS for `reply.json` + `DurableJobStore` with strict handle close and temp-dir cleanup."
+      ],
+      "primitive": "`antigravity/<model>:<thinking>` in `~/.pi/agent/agents/models.json` (`subagents.default` or per-spawn override) is the single provider/model truth; Pi Roam executes it via `agent-launcher`'s Rex tools + per-terminal `hooks/<id>/reply.json` outbox reconciled by `AgentWatch`, while Pi CLI executes it directly inside `extensions/subagents.ts` via headless `agy -p --output-format stream-json`."
+    }
+  }
+}

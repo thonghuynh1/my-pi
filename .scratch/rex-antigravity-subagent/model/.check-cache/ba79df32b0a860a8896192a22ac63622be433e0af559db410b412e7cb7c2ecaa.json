@@ -1,0 +1,1 @@
+{"label":"decrement replyDelivered on stop","expect":"INV-005","status":"killed","killed":true,"caughtBy":["INV-005"],"stateCount":12,"durationMs":0.69,"cached":false}

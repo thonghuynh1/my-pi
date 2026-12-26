@@ -1,0 +1,1 @@
+{"label":"skip bgActive guard during captureTranscript","expect":"INV-002","status":"killed","killed":true,"caughtBy":["INV-002"],"stateCount":31,"durationMs":21.22,"cached":false}

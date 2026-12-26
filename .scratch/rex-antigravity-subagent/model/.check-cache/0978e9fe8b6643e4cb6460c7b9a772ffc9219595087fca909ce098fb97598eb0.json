@@ -1,0 +1,1 @@
+{"label":"allow built-in spawn to silently fall back to wrong provider","expect":"INV-001","status":"killed","killed":true,"caughtBy":["INV-001"],"stateCount":2,"durationMs":5.25,"cached":false}

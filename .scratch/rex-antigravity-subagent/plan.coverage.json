@@ -1,0 +1,223 @@
+{
+  "anchors": [],
+  "baseRef": "c8a2a2a38a87f229ad2d7f51aaaf330510be09d2",
+  "checks": {
+    "pillars": [
+      {
+        "evidence": "0/0 spec anchors verified on disk",
+        "id": "P1",
+        "name": "Anchors & Symbols",
+        "status": "next"
+      },
+      {
+        "evidence": "0 wired, 0 island, 0 broken (0 total)",
+        "id": "P2",
+        "name": "Cross-Module Wires",
+        "status": "next"
+      },
+      {
+        "evidence": "16 drift file(s) (0 unchanged violation(s))",
+        "id": "P3",
+        "name": "Spec-vs-Diff Drift",
+        "status": "partial"
+      },
+      {
+        "evidence": "0/0 verified, 0 untraced, 0 failed",
+        "id": "P4",
+        "name": "Statechart Traces",
+        "status": "partial"
+      },
+      {
+        "evidence": "No planted SUT mutant report ingested yet",
+        "id": "P5",
+        "name": "Planted SUT Mutants",
+        "status": "next"
+      }
+    ],
+    "targets": {
+      "my-pi": {
+        "edgeOverlay": {},
+        "ok": true
+      }
+    }
+  },
+  "drift": [
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "extensions/lib",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "extensions/lib/subagent-background.ts",
+      "deletions": 1,
+      "insertions": 9
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "extensions/subagents.ts",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "extensions/subagents.ts",
+      "deletions": 20,
+      "insertions": 182
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "pi-roam/agent-launcher",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "pi-roam/agent-launcher/bridge-shim.ts",
+      "deletions": 4,
+      "insertions": 88
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "pi-roam/agent-launcher",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "pi-roam/agent-launcher/bridge.ts",
+      "deletions": 2,
+      "insertions": 4
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "pi-roam/agent-launcher",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "pi-roam/agent-launcher/contract.ts",
+      "deletions": 1,
+      "insertions": 15
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "pi-roam/agent-launcher",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "pi-roam/agent-launcher/server.ts",
+      "deletions": 39,
+      "insertions": 110
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "pi-roam/agent-launcher",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "pi-roam/agent-launcher/store.ts",
+      "deletions": 7,
+      "insertions": 42
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "pi-roam/agent-launcher",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "pi-roam/agent-launcher/talk.ts",
+      "deletions": 1,
+      "insertions": 6
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "pi-roam/agent-launcher",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "pi-roam/agent-launcher/tsconfig.json",
+      "deletions": 1,
+      "insertions": 1
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "pi-roam/agent-launcher",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "pi-roam/agent-launcher/watch.ts",
+      "deletions": 8,
+      "insertions": 127
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "pi-roam/agent-launcher",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "pi-roam/agent-launcher/worker.ts",
+      "deletions": 34,
+      "insertions": 87
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "pi-roam/package.json",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "pi-roam/package.json",
+      "deletions": 2,
+      "insertions": 2
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "pi-roam/subagent-default",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "pi-roam/subagent-default/choose.ts",
+      "deletions": 2,
+      "insertions": 12
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "pi-roam/subagent-default",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "pi-roam/subagent-default/core/rule.ts",
+      "deletions": 1,
+      "insertions": 12
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "pi-roam/subagent-default",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "pi-roam/subagent-default/setting-row.tsx",
+      "deletions": 4,
+      "insertions": 19
+    },
+    {
+      "category": "out-of-spec",
+      "changeKind": "modified",
+      "module": "pi-roam/subagent-default",
+      "note": "Production file changed outside declared spec files and modules",
+      "path": "pi-roam/subagent-default/worker.ts",
+      "deletions": 5,
+      "insertions": 17
+    }
+  ],
+  "generatedAt": "2026-12-26T18:06:26.378Z",
+  "headRef": "c8a2a2a3",
+  "repoPath": "F:\\MyWork\\my-pi",
+  "schemaVersion": "0.1",
+  "specId": "rex-antigravity-subagent",
+  "summary": {
+    "anchorsExists": 0,
+    "anchorsTotal": 0,
+    "driftCount": 16,
+    "edgesFailed": 0,
+    "edgesUntraced": 0,
+    "edgesVerified": 0,
+    "mutantsKilled": 0,
+    "mutantsTotal": 0,
+    "unchangedViolations": 0,
+    "wiresBroken": 0,
+    "wiresIsland": 0,
+    "wiresWired": 0
+  },
+  "unverifiedNotes": [
+    "No planted SUT mutant results ingested — same-author oracle collusion is unguarded.",
+    "16 production file(s) changed outside declared spec coverage."
+  ],
+  "wires": {},
+  "indicate": {
+    "fixedTotal": 0,
+    "openBlockers": 0,
+    "openTotal": 0,
+    "verifiedTotal": 0,
+    "feedback": [],
+    "scenarios": [],
+    "state": null
+  }
+}

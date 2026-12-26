@@ -1,0 +1,1 @@
+{"label":"allow rex_agents__send to type into Rex while working or needs_you","expect":"INV-004","status":"killed","killed":true,"caughtBy":["INV-004"],"stateCount":6,"durationMs":0.32,"cached":false}

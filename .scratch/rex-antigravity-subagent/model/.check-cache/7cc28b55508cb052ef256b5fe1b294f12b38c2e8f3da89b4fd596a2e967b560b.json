@@ -1,0 +1,1 @@
+{"label":"allow pi_tell_main to double-deliver the same turn","expect":"INV-003","status":"killed","killed":true,"caughtBy":["INV-003"],"stateCount":12,"durationMs":0.85,"cached":false}

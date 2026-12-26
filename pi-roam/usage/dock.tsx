@@ -4,7 +4,7 @@
 import { createPortal, Popover, useMessages, usePopup } from "@earendil-works/pi-roam/v1/web";
 import { Fragment, type MouseEvent, useEffect, useState } from "react";
 import type { Account, MeterRow } from "./contract.ts";
-import { UsageDetails, useNow, useUsage } from "./details.tsx";
+import { UsageDetails, useAddAccount, useNow, useUsage } from "./details.tsx";
 import { inUse, measured, money, percent, windowOf } from "./format.ts";
 import { messages } from "./messages.ts";
 import { AccountRing, GaugeRing, ringMeters } from "./ring.tsx";
@@ -153,39 +153,47 @@ function Dock({
 	const popup = usePopup();
 	/** The account pressed, which the details begin at. */
 	const [from, setFrom] = useState<string>();
+	const { add, adding } = useAddAccount();
+	const addAccount = () => {
+		popup.onOpenChange(false);
+		add();
+	};
 	const press = (event: MouseEvent<HTMLElement>) => {
 		const row = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-usage-id]") : null;
 		setFrom(row?.dataset.usageId);
 	};
 	return (
-		<Popover.Root popup={popup}>
-			<Popover.Trigger
-				aria-label={t("open")}
-				className={styles.dock}
-				data-collapsed={collapsed ? "" : undefined}
-				data-usage-card=""
-				onClickCapture={press}
-			>
-				{collapsed ? null : (
-					<span aria-hidden="true" className={styles.columns}>
-						<span>{t("title")}</span>
-						<span>{t("short5h")}</span>
-						<span>{t("shortWeek")}</span>
-					</span>
-				)}
-				{accounts.length === 0 && !collapsed ? <span className={styles.idle}>{t("idle")}</span> : null}
-				{accounts.map((account) => (
-					<Row account={account} collapsed={collapsed} key={account.id} now={now} />
-				))}
-			</Popover.Trigger>
-			<Popover.Portal>
-				<Popover.Positioner align="end" side="right" sideOffset={10}>
-					<Popover.Popup aria-label={t("open")} className={styles.popup}>
-						<UsageDetails from={from} />
-					</Popover.Popup>
-				</Popover.Positioner>
-			</Popover.Portal>
-		</Popover.Root>
+		<>
+			<Popover.Root popup={popup}>
+				<Popover.Trigger
+					aria-label={t("open")}
+					className={styles.dock}
+					data-collapsed={collapsed ? "" : undefined}
+					data-usage-card=""
+					onClickCapture={press}
+				>
+					{collapsed ? null : (
+						<span aria-hidden="true" className={styles.columns}>
+							<span>{t("title")}</span>
+							<span>{t("short5h")}</span>
+							<span>{t("shortWeek")}</span>
+						</span>
+					)}
+					{accounts.length === 0 && !collapsed ? <span className={styles.idle}>{t("idle")}</span> : null}
+					{accounts.map((account) => (
+						<Row account={account} collapsed={collapsed} key={account.id} now={now} />
+					))}
+				</Popover.Trigger>
+				<Popover.Portal>
+					<Popover.Positioner align="end" side="right" sideOffset={10}>
+						<Popover.Popup aria-label={t("open")} className={styles.popup}>
+							<UsageDetails from={from} onAdd={addAccount} />
+						</Popover.Popup>
+					</Popover.Positioner>
+				</Popover.Portal>
+			</Popover.Root>
+			{adding}
+		</>
 	);
 }
 

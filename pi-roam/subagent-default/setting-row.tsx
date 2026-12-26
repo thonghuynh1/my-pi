@@ -37,7 +37,14 @@ function Row({ pi }: { readonly pi: WorkspaceId }) {
 	const offered = useSessionModels(pi, "new");
 	const things = useThings(pi, { kind: ModelProvider });
 	const rows = things.kind === "ready" ? things.rows : undefined;
-	const providers = useMemo(() => rows?.map(({ thing, kind, name }): Provider => ({ thing, kind, name })), [rows]);
+	const providers = useMemo(
+		() =>
+			rows
+				?.map(({ thing, kind, name }): Provider => ({ thing, kind, name }))
+				// As a session holds them, so what shows is what a spawn takes: by id, none here nearer than another.
+				.toSorted((a, b) => (a.thing < b.thing ? -1 : 1)),
+		[rows],
+	);
 	const models = useMemo(
 		() =>
 			offered.kind !== "ready" || providers === undefined
@@ -63,7 +70,7 @@ function Row({ pi }: { readonly pi: WorkspaceId }) {
 						models={models}
 						onChange={({ provider, model, thinking }) => {
 							const name = nameOf(provider, providers);
-							if (name !== undefined) save({ provider: name, model, thinking });
+							if (name !== undefined) save({ ...name, model, thinking });
 						}}
 						onNone={() => save(null)}
 						value={value}
@@ -82,7 +89,7 @@ function Row({ pi }: { readonly pi: WorkspaceId }) {
 
 /** The setting as the picker shows it; a provider no longer here by its name, which the picker says is not offered. */
 function shown(named: NonNullable<Named>, providers: readonly Provider[]): ModelChoice {
-	const provider = providerOf(named.provider, providers)?.thing ?? named.provider;
+	const provider = providerOf(named.provider, providers, named.login)?.thing ?? named.provider;
 	// Casts: a thing's id, or a name standing for none; a model as the file names it.
 	return {
 		provider: provider as ModelChoice["provider"],

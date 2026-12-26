@@ -12,10 +12,15 @@ export type Choice = { readonly provider: string; readonly model: string; readon
 const BUILT_IN = "pi.providers.";
 const COMPATIBLE = `${BUILT_IN}compatible`;
 
-/** The provider `named` among `held` (nearest last: the nearest wins); undefined where the session has none. */
-export function providerOf(named: string, held: readonly Provider[]): Provider | undefined {
+/**
+ * The provider `named` among `held` (nearest last): its login `login` where the session has it, else the nearest;
+ * undefined where the session has none.
+ */
+export function providerOf(named: string, held: readonly Provider[], login?: string): Provider | undefined {
+	const logins = held.filter(({ kind }) => kind === BUILT_IN + named && kind !== COMPATIBLE);
 	return (
-		held.findLast(({ kind }) => kind === BUILT_IN + named && kind !== COMPATIBLE) ??
+		logins.find(({ thing }) => thing === login) ??
+		logins.at(-1) ??
 		held.findLast(({ kind, name }) => kind === COMPATIBLE && name === named)
 	);
 }
@@ -27,19 +32,17 @@ export function thinkingOf(level: string | undefined): Choice["thinking"] {
 
 /** The default as a spawn takes it; undefined where the session has no such provider. */
 export function choiceOf(ref: ModelRef, held: readonly Provider[]): Choice | undefined {
-	const provider = providerOf(ref.provider, held);
+	const provider = providerOf(ref.provider, held, ref.login);
 	if (provider === undefined) return undefined;
 	return { provider: provider.thing, model: ref.model, thinking: thinkingOf(ref.thinking) };
 }
 
-/**
- * The name the setting gives provider `thing`; undefined where it can't name it: another plugin's kind, or a login
- * another one of its provider is nearer than.
- */
-export function nameOf(thing: string, held: readonly Provider[]): string | undefined {
-	const provider = held.find((each) => each.thing === thing);
-	if (provider === undefined) return undefined;
-	const { kind, name } = provider;
-	const named = kind === COMPATIBLE ? name : kind.startsWith(BUILT_IN) ? kind.slice(BUILT_IN.length) : undefined;
-	return named !== undefined && providerOf(named, held)?.thing === thing ? named : undefined;
+/** How the setting names provider `thing`; undefined where it can't: another plugin's kind. */
+export function nameOf(thing: string, held: readonly Provider[]): { provider: string; login?: string } | undefined {
+	const found = held.find((each) => each.thing === thing);
+	if (found === undefined) return undefined;
+	const { kind, name } = found;
+	// An endpoint's name is all that tells it: of two named alike, the nearer is meant.
+	if (kind === COMPATIBLE) return providerOf(name, held)?.thing === thing ? { provider: name } : undefined;
+	return kind.startsWith(BUILT_IN) ? { provider: kind.slice(BUILT_IN.length), login: thing } : undefined;
 }

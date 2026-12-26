@@ -14,6 +14,7 @@ import type { ProviderReader } from "../core/readers.ts";
 import { SharedUsageCache } from "../core/shared-cache.ts";
 import { accountView } from "../core/view.ts";
 import { inUse, span } from "../format.ts";
+import { loginOf, movedTo } from "../roles.ts";
 
 const HOUR = 3_600_000;
 let folder: string;
@@ -201,4 +202,47 @@ it("counts an account as in use once something of it is used, spent or left", ()
 		{ spend: { used: 1, currency: "USD" } },
 	])
 		assert.equal(inUse(account(used)), true, JSON.stringify(used));
+});
+
+it("moves a role to another login with its model where that one offers it", () => {
+	const rows = (["a", "b", "c", "empty"] as const).map((provider) => ({
+		provider,
+		name: provider,
+		providerName: provider,
+		models: { a: ["sol", "luna"], b: ["luna", "sol"], c: ["opus"], empty: [] }[provider].map((model) => ({
+			model,
+			name: model,
+		})),
+	})) as unknown as Parameters<typeof movedTo>[1];
+	type Choice = NonNullable<Parameters<typeof movedTo>[2]>;
+	const on = (provider: string, model: string, thinking = "high") => ({ provider, model, thinking }) as Choice;
+	assert.deepEqual(movedTo("b", rows, on("a", "sol"), null), on("b", "sol"));
+	assert.deepEqual(
+		movedTo("b", rows, on("c", "opus"), on("a", "sol", "low")),
+		on("b", "sol"),
+		"the other role's model, its own level",
+	);
+	assert.deepEqual(movedTo("c", rows, on("a", "sol"), on("b", "luna")), on("c", "opus"), "else the first offered");
+	assert.deepEqual(movedTo("a", rows, null, null), on("a", "sol", "medium"));
+	assert.equal(movedTo("empty", rows, null, null), undefined);
+	assert.equal(movedTo("gone", rows, null, null), undefined);
+});
+
+it("shows the login a spawn takes: the one named, else the last of its provider's", () => {
+	const codex = "pi.providers.openai-codex";
+	const accounts = [
+		{ login: "b", mark: codex },
+		{ login: "a", mark: codex },
+		{ login: "z", mark: "pi.providers.anthropic" },
+		{ mark: codex },
+	];
+	assert.equal(loginOf({ provider: "openai-codex", login: "a" }, accounts), "a");
+	assert.equal(loginOf({ provider: "openai-codex" }, accounts), "b");
+	assert.equal(loginOf({ provider: "openai-codex", login: "gone" }, accounts), "b");
+	assert.equal(
+		loginOf({ provider: "openai-codex", login: "z" }, accounts),
+		"b",
+		"another provider's login is none of it",
+	);
+	assert.equal(loginOf({ provider: "xai" }, accounts), undefined);
 });

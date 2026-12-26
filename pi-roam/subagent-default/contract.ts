@@ -5,7 +5,12 @@ import { subagentDefaultPlugin } from "./plugin.ts";
 
 /** A model as the setting names it (`core/model-ref.ts`); `null`: the main agent's own. */
 export const Named = union([
-	obj({ provider: str({ min: 1, max: 200 }), model: str({ min: 1, max: 300 }), thinking: opt(str({ max: 20 })) }),
+	obj({
+		provider: str({ min: 1, max: 200 }),
+		model: str({ min: 1, max: 300 }),
+		thinking: opt(str({ max: 20 })),
+		login: opt(str({ max: 200 })),
+	}),
 	nul(),
 ]);
 export type Named = Static<typeof Named>;

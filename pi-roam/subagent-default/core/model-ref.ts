@@ -9,6 +9,8 @@ export interface ModelRef {
 	provider: string;
 	model: string;
 	thinking?: string;
+	/** Which of a provider's logins at Pi Roam, by its thing's id (`subagents.login`): the pi CLI names its own as providers. */
+	login?: string;
 }
 
 /** The model named; undefined for none (`inherit`: the main agent's). */
@@ -37,9 +39,13 @@ export function subagentModelsFile(): string {
 /** The setting in `file` now; undefined where there is none to read. */
 export function readSubagentDefault(file: string): ModelRef | undefined {
 	try {
-		const parsed = JSON.parse(readFileSync(file, "utf8")) as { subagents?: { default?: unknown } } | null;
+		const parsed = JSON.parse(readFileSync(file, "utf8")) as {
+			subagents?: { default?: unknown; login?: unknown };
+		} | null;
 		const value = parsed?.subagents?.default;
-		return typeof value === "string" ? parseModelRef(value) : undefined;
+		const ref = typeof value === "string" ? parseModelRef(value) : undefined;
+		const login = parsed?.subagents?.login;
+		return ref !== undefined && typeof login === "string" ? { ...ref, login } : ref;
 	} catch {
 		return undefined;
 	}
@@ -54,9 +60,11 @@ export function writeSubagentDefault(file: string, ref: ModelRef | undefined): v
 		// Only a missing file starts anew: one that can't be read is a person's, never written over.
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 	}
+	const { login: _former, ...kept } = (config.subagents ?? {}) as Record<string, unknown>;
 	const subagents = {
-		...(config.subagents as object | undefined),
+		...kept,
 		default: ref === undefined ? "inherit" : formatModelRef(ref),
+		...(ref?.login === undefined ? {} : { login: ref.login }),
 	};
 	mkdirSync(dirname(file), { recursive: true });
 	const next = `${file}.${process.pid}.tmp`;

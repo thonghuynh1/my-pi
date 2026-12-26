@@ -52,16 +52,28 @@ it("says so where the session has no such provider, instead of another model", a
 	assert.match(answer.block, /anthropic\/claude is not available[\s\S]*model: null/);
 });
 
-it("names only a provider the setting finds again", () => {
-	assert.equal(nameOf("near", HELD), "openai-codex");
-	assert.equal(nameOf("local", HELD), "llama-cpp");
-	assert.equal(nameOf("far", HELD), undefined, "a nearer login of the same provider takes its name");
+it("names a provider so the setting finds it again, whichever of two logins", async () => {
+	assert.deepEqual(nameOf("near", HELD), { provider: "openai-codex", login: "near" });
+	assert.deepEqual(nameOf("far", HELD), { provider: "openai-codex", login: "far" });
+	assert.deepEqual(nameOf("local", HELD), { provider: "llama-cpp" });
 	const others = [
 		{ thing: "radius", kind: "pi.radius.models", name: "Radius" },
 		{ thing: "odd", kind: "pi.providers.compatible", name: "compatible" },
 	];
 	assert.equal(nameOf("radius", others), undefined);
-	assert.equal(nameOf("odd", others), "compatible");
+	assert.deepEqual(nameOf("odd", others), { provider: "compatible" });
+	const file = join(folder, "logins.json");
+	const spawned = (held: readonly Provider[]) => {
+		const answer = withDefault({}, held, file);
+		return answer !== undefined && "arguments" in answer
+			? (answer.arguments.model as { provider: string }).provider
+			: "";
+	};
+	writeSubagentDefault(file, { ...nameOf("far", HELD)!, model: "gpt" });
+	assert.equal(spawned(HELD), "far");
+	assert.equal(spawned(HELD.slice(1)), "near", "a login no longer there: the nearest");
+	// The pi CLI's own line stays one it reads.
+	assert.equal(JSON.parse(await readFile(file, "utf8")).subagents.default, "openai-codex/gpt");
 });
 
 it("writes the setting, keeping what else the file holds, and never over a file it can't read", async () => {

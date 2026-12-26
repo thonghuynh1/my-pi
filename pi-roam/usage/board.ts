@@ -2,7 +2,7 @@
 // for the providers Pi has no login of. The reading, its timing and the cache shared with the pi CLI are core/'s.
 
 import type { Account } from "./contract.ts";
-import { agyAccountsSnapshot, withAgyAccountStates } from "./core/agy-accounts.ts";
+import { type AgyAccounts, agyAccountsSnapshot, withAgyAccountStates } from "./core/agy-accounts.ts";
 import type { ProviderId } from "./core/model.ts";
 import { ProviderUsageMonitor } from "./core/monitor.ts";
 import type { ProviderReader } from "./core/readers.ts";
@@ -101,11 +101,13 @@ export class UsageBoard {
 	/** Every account in order: Pi's logins first. */
 	accounts(): Account[] {
 		const states = withAgyAccountStates(this.#monitor?.snapshot() ?? [], agyAccountsSnapshot(), Date.now());
+		const agy = agyAccountsSnapshot();
 		return states.map((state) => {
 			const login = this.#logins.find(({ id }) => state.id === `pi-${id}`);
 			const problem = state.error === undefined ? undefined : (this.#why.get(state.id) ?? state.error);
 			const told = problem === undefined ? state : { ...state, error: problem };
-			if (login !== undefined) return { ...accountView(told, login.name), mark: login.kind, pi: true };
+			if (login !== undefined)
+				return { ...accountView(told, login.name), mark: login.kind, pi: true, login: login.id };
 			const [, mark, name] = SHOWN.find(([start]) => state.id.startsWith(start)) ?? ["", "", state.name];
 			// One of several of its provider: its number.
 			const several = states.filter(
@@ -113,11 +115,29 @@ export class UsageBoard {
 			);
 			const number = /(\d+)$/.exec(state.name)?.[1];
 			const shown = several.length > 0 && number !== undefined ? `${name} ${number}` : name;
-			return { ...accountView(told, shown), mark, pi: false };
+			const own = agyOf(state.id, agy);
+			return { ...accountView(told, shown), mark, pi: false, ...(own === undefined ? {} : { agy: own }) };
 		});
+	}
+
+	/** Pi's login `id`, as found last. */
+	login(id: string): PiLogin | undefined {
+		return this.#logins.find((login) => login.id === id);
+	}
+
+	/** Reads the account of Pi's login `id` anew at once, whenever it was read: something of it changed. */
+	async readAnew(id: string): Promise<void> {
+		await this.#monitor?.invalidateAndRefresh(`pi-${id}`);
 	}
 
 	close(): void {
 		this.#monitor?.stop();
 	}
+}
+
+/** Whose Antigravity account `id` is (`withAgyAccountStates`: numbered as kept, a lone one not). */
+function agyOf(id: string, { accounts, active }: AgyAccounts): Account["agy"] {
+	const number = /^antigravity(?:-(\d+))?$/.exec(id);
+	const account = number === null ? undefined : accounts[Number(number[1] ?? 1) - 1];
+	return account === undefined ? undefined : { email: account.email, active: account.email === active };
 }

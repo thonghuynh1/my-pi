@@ -22,7 +22,19 @@
   asked again.
 - Most of these are the providers' internal addresses: one may change and stop answering.
 
-Spending a Codex reset credit stays in the pi CLI (`/provider-usage`, `x`).
+## Accounts
+
+- **Used for**, under each of Pi's logins: whether new sessions (Session defaults) and subagents (`../subagent-default`)
+  use it; a press moves the role here, with its model where this login offers it. Sessions there already keep theirs.
+- **Add account** opens Pi's own sign-in to a model provider.
+- **Antigravity**: its command line is signed in to one account; Switch opens `agy` in a window of the computer Pi runs on,
+  to sign in to another there. Pi never sees that login.
+
+## Reset credits
+
+**Use a reset**, on a Codex login of Pi's that has one: pick the credit, confirm, and it is spent for good. One spending has
+one request id: with no answer it may have gone through, and Try again asks for that same one. Owners only; no agent has a
+tool for it.
 
 ## Shared with the pi CLI
 

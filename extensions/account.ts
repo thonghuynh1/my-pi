@@ -1,5 +1,6 @@
+import { agySteps, openAgyWindow } from "../pi-roam/usage/core/agy-sign-in.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { matchesKey, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import {
@@ -365,17 +366,12 @@ function buildView(ctx: ExtensionContext): AccountView {
 // Switching goes through agy's own sign-in: Pi opens agy in a new terminal
 // window and the user signs in there. Pi never touches agy's credentials.
 function openAgySignIn(ctx: ExtensionCommandContext, email: string | undefined): void {
-  const target = email ?? "the other Google account";
-  const steps = `In agy, type /logout, then /login, and sign in as ${target}. Pi shows its usage after the next read (within 5 minutes).`;
-  if (process.platform !== "win32") {
-    ctx.ui.notify(`Run agy in a terminal. ${steps}`, "info");
-    return;
-  }
+  const steps = `${agySteps(email)} Pi shows its usage after the next read (within 5 minutes).`;
   try {
-    const { file } = resolveLaunch({ command: "agy", args: [] });
-    spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/c", "start", "agy sign-in", file], { detached: true, stdio: "ignore" }).unref();
+    openAgyWindow();
   } catch (error) {
-    ctx.ui.notify(`Could not open agy: ${(error as Error).message}. Run agy in a terminal. ${steps}`, "warning");
+    ctx.ui.notify(process.platform === "win32" ? `Could not open agy: ${(error as Error).message}. Run agy in a terminal. ${steps}` : `Run agy in a terminal. ${steps}`,
+      process.platform === "win32" ? "warning" : "info");
     return;
   }
   ctx.ui.notify(`Opened agy in a new window. ${steps}`, "info");

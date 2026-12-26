@@ -4,7 +4,7 @@ import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { pageHold } from "@earendil-works/pi-roam/v1/web";
 import { SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { UsagePane } from "./contract.web.ts";
-import { UsageDetails } from "./details.tsx";
+import { UsageDetails, useAddAccount } from "./details.tsx";
 import { UsageDock } from "./dock.tsx";
 import { UsageIcon } from "./icon.tsx";
 import { messages } from "./messages.ts";
@@ -19,9 +19,11 @@ export default defineFacet((_host, self) => {
 });
 
 function Pane() {
+	const { add, adding } = useAddAccount();
 	return (
 		<div className={styles.pane}>
-			<UsageDetails />
+			<UsageDetails onAdd={add} />
+			{adding}
 		</div>
 	);
 }

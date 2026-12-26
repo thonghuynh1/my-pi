@@ -8,6 +8,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { copyText, keyAction } from "./clipboard.ts";
+import { themeOf } from "./theme.ts";
 import { type RexTerminal, RexTerminals } from "./contract.ts";
 import { SYMBOLS_FAMILY, SYMBOLS_FONT_PATH } from "./font-path.ts";
 import styles from "./launcher.module.css";
@@ -42,11 +43,6 @@ function addStyle(): void {
 const FONT_SIZE = 13;
 const MIN_FONT_SIZE = 7;
 
-/** One of Rex's theme colors (`RRGGBB` or `#RRGGBB`) as an xterm theme entry; nothing where it isn't one. */
-function colorOf(name: "background" | "foreground" | "cursor", value: unknown): Record<string, string> {
-	if (typeof value !== "string" || !/^#?[0-9a-fA-F]{6}$/.test(value)) return {};
-	return { [name]: value.startsWith("#") ? value : `#${value}` };
-}
 
 type Status =
 	| { readonly kind: "connecting" }
@@ -230,12 +226,8 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 						fitTheirs();
 					}
 				} else if (said.t === "theme") {
-					term.options.theme = {
-						...term.options.theme,
-						...colorOf("background", said.background),
-						...colorOf("foreground", said.foreground),
-						...colorOf("cursor", said.cursor),
-					};
+					// Rex's colors only where they are dark (theme.ts): a light Rex theme leaves agents on white.
+					term.options.theme = { ...term.options.theme, ...themeOf(said) };
 				} else if (said.t === "exit") setStatus({ kind: "said", text: t("exited", String(said.code ?? "")) });
 				else if (said.t === "error") setStatus({ kind: "said", text: said.message ?? t("noTerminals") });
 			};

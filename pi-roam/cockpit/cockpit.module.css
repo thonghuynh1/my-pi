@@ -1,0 +1,189 @@
+/* The cockpit's pane, in the theme's own colours (Elanor's tokens); its frame is code-viewer's. */
+
+.pane {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	block-size: 100%;
+	min-block-size: 0;
+	min-inline-size: 0;
+	font-family: var(--semantic-font-family-ui);
+	container-type: inline-size;
+}
+
+.note {
+	margin: 0;
+	padding: 16px;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.frame {
+	flex: 1;
+	inline-size: 100%;
+	min-block-size: 0;
+	border: 0;
+}
+
+.refused {
+	display: grid;
+	justify-items: start;
+	gap: 10px;
+	padding: 16px;
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.refused p {
+	margin: 0;
+}
+
+.glance {
+	display: grid;
+	gap: 10px;
+	padding: 12px 16px;
+	border-block-end: 1px solid var(--semantic-color-border-secondary);
+	color: var(--semantic-color-text-primary);
+}
+
+.title,
+.pick {
+	margin: 0;
+	font: var(--semantic-typography-ui-primary);
+	font-weight: 600;
+}
+
+.pick {
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	margin-inline-start: -4px;
+	border: 0;
+	background: var(--semantic-color-background-canvas);
+	color: inherit;
+	text-overflow: ellipsis;
+}
+
+.stages {
+	display: flex;
+	gap: 4px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+/* A bar over each stage's name: filled up to the one it is in. */
+.stage {
+	flex: 1;
+	padding-block-start: 5px;
+	border-block-start: 3px solid var(--semantic-color-border-secondary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.stage[data-is="past"] {
+	border-color: var(--semantic-color-background-fill-primary-positive);
+}
+
+.stage[data-is="now"] {
+	border-color: var(--semantic-color-background-fill-primary-information);
+	color: var(--semantic-color-text-primary);
+	font-weight: 600;
+}
+
+.waiting {
+	padding: 6px 10px;
+	border-radius: 6px;
+	background: var(--semantic-color-background-fill-secondary-warning);
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: 600;
+}
+
+.numbers {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 4px;
+	margin: 0 -8px;
+}
+
+@container (max-width: 400px) {
+	.numbers {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+.number {
+	display: flex;
+	flex-direction: column;
+	padding: 4px 8px;
+	border-radius: 6px;
+}
+
+.label,
+.more,
+.changed {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.value {
+	margin: 0;
+	font-size: 20px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	line-height: 1.3;
+}
+
+.value[data-tone="good"] {
+	color: var(--semantic-color-text-positive);
+}
+
+.value[data-tone="bad"] {
+	color: var(--semantic-color-text-negative);
+}
+
+.more {
+	display: block;
+}
+
+.changed {
+	margin-inline: -8px;
+	padding: 2px 8px;
+	border-radius: 6px;
+}
+
+.number,
+.changed {
+	transition: background-color 600ms;
+}
+
+.number[data-marked],
+.changed[data-marked] {
+	background: var(--semantic-color-background-fill-secondary-information);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.number,
+	.changed {
+		transition: none;
+	}
+}
+
+.behind {
+	padding: 6px 10px;
+	border-radius: 6px;
+	background: var(--semantic-color-background-fill-secondary-negative);
+	color: var(--semantic-color-text-on-secondary-fill-negative);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: 600;
+}
+
+.problems {
+	margin: 4px 0 0;
+	padding-left: 16px;
+	font-weight: 400;
+}
+
+.flow {
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: 600;
+}

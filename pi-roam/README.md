@@ -1,6 +1,6 @@
 # my-pi's Pi Roam plugins
 
-Four Pi Roam plugins, installed together as one plugin source: agent-launcher, file-tools, orca-sidebar, workspaces.
+Five Pi Roam plugins, installed together as one plugin source: agent-launcher, cockpit, file-tools, orca-sidebar, workspaces.
 
 ## Install on a computer
 

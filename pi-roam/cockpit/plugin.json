@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "tp.cockpit",
+	"version": "0.1.0",
+	"title": "Cockpit",
+	"description": "Shows a feature's stage, tests, blockers and waiting decisions beside the chat, live as the agent works, with code-viewer's projections cockpit below.",
+	"requires": ["pi.coding", "pi.sessions", "pi.transcript"]
+}

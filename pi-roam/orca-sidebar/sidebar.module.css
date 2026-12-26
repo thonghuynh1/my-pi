@@ -388,6 +388,136 @@ button.archivedText {
 	display: none;
 }
 
+[data-coding-rail] [data-coding-item-of="place"]:has(> [data-orca-worktrees-host]) {
+	display: flex;
+	flex-direction: column;
+}
+
+[data-coding-rail] [data-orca-worktrees-host] {
+	order: 2;
+}
+
+[data-coding-rail]
+	[data-coding-item-of="place"]:has(> [data-orca-worktrees-host] [data-orca-worktrees])
+	> div
+	> [data-coding-level]
+	> [data-coding-empty-note] {
+	display: none;
+}
+
+.wtList {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.wtRow {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-block-size: 28px;
+	padding-inline: calc(var(--rail-row-start, 8px) + (var(--rail-depth, 0) + 1) * var(--rail-step, 28px))
+		var(--rail-row-end, 6px);
+	border-radius: 7px;
+}
+
+@media (width < 48rem) {
+	.wtRow {
+		min-block-size: 38px;
+	}
+}
+
+.wtMain {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 7px;
+	min-inline-size: 0;
+	padding: 3px 0;
+	border: 0;
+	background: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	font-size: 12.5px;
+	text-align: start;
+}
+
+.wtMain:not(:disabled) {
+	cursor: pointer;
+}
+
+.wtMain:disabled {
+	opacity: 0.72;
+}
+
+.wtMain:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 1px;
+	border-radius: 4px;
+}
+
+.wtIcon {
+	flex: none;
+	color: var(--semantic-color-icon-secondary);
+}
+
+.wtName {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.wtDirty {
+	flex: none;
+	inline-size: 6px;
+	block-size: 6px;
+	border-radius: 50%;
+	background: var(--semantic-color-icon-warning);
+}
+
+.wtTag {
+	flex: none;
+	padding: 0 5px;
+	border-radius: 4px;
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--orca-dim);
+	font-size: 10.5px;
+	font-weight: 500;
+}
+
+.wtBin {
+	flex: none;
+}
+
+@media (hover: hover) {
+	.wtRow:hover {
+		background: var(--orca-raised);
+	}
+}
+
+@media (hover: hover) and (width >= 48rem) {
+	.wtRow:not(:hover, :focus-within) .wtBin {
+		inline-size: 0;
+		overflow: hidden;
+		opacity: 0;
+	}
+}
+
+.wtConfirm {
+	display: grid;
+	gap: 8px;
+}
+
+.wtConfirm p {
+	margin: 0;
+}
+
+.wtConfirmWarn {
+	color: var(--semantic-color-text-warning);
+}
+
 /* ── Foot ── */
 
 .foot {

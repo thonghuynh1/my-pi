@@ -7,7 +7,9 @@ Archive at the top and a footer with a session count.
 
 - **Top:** the Pi mark (Home) with Collapse, New, Search, Inbox with its count, and **Archive**, which opens in place:
   click an entry to restore and open it, or its bin to delete it.
-- **Rows:** a colour tile per project, and while it is folded its session count and most urgent status. Sessions show
+- **Rows:** a colour tile per project, and while it is folded its session and worktree counts and most urgent status.
+  Open projects list their linked git worktrees below their sessions, with dirty/locked/missing indicators, one-click
+  new session creation in a worktree, and safe worktree removal (which keeps git branches intact). Sessions show
   their time and status: a ring (idle), a spinner (working), or your theme's unread and failed colours, and **Needs you** while a
   request waits.
 - **Foot:** Settings, the session count, a link to the first session that needs you, and the things switch (none,
@@ -21,7 +23,7 @@ are your theme's, light or dark. Turn the plugin off on the Plugins page for the
 `web.tsx` adds header sections, a look for project rows and a replacement foot through the Coding app's extension
 points. `sidebar.module.css` restyles the stock rows through their `data-coding-*` attributes. Those are not a promised
 API: after a Pi Roam update that renames one, that part shows the stock look until the selector is fixed. The server
-part only serves the list of sessions behind the counts.
+part serves the list of sessions behind the counts and each project's linked git worktrees.
 
 ## Change it
 
@@ -39,4 +41,4 @@ It is deployed as a copy because Pi links plugin folders with symlinks, which Wi
 
 ## Not here yet
 
-Git worktrees under projects, PR status, and subagents nested under their session.
+PR status and subagents nested under their session.

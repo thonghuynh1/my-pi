@@ -3,17 +3,19 @@
 // again; a terminal Rex closed, or a caller who isn't an owner, ends it.
 
 import { useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { usePaneShown } from "@earendil-works/pi-roam/v1/web/layout";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { copyText, keyAction } from "./clipboard.ts";
-import { themeOf } from "./theme.ts";
 import { type RexTerminal, RexTerminals } from "./contract.ts";
 import { SYMBOLS_FAMILY, SYMBOLS_FONT_PATH } from "./font-path.ts";
 import styles from "./launcher.module.css";
 import { messages } from "./messages.ts";
 import { socketUrl } from "./socket-url.ts";
+import { themeOf } from "./theme.ts";
+import { isLaidOut, restoredScroll } from "./viewport.ts";
 import { XTERM_CSS } from "./xterm-style.ts";
 
 const NO_READ = [] as const;
@@ -42,7 +44,6 @@ function addStyle(): void {
 
 const FONT_SIZE = 13;
 const MIN_FONT_SIZE = 7;
-
 
 type Status =
 	| { readonly kind: "connecting" }
@@ -105,18 +106,19 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 	const hold = useHeld(RexTerminals, {}, NO_READ);
 	const held = hold.kind === "ready" ? hold.held : undefined;
 	const { overlap } = useAction(held);
+	const shown = usePaneShown();
 	const box = useRef<HTMLDivElement>(null);
-	const [status, setStatus] = useState<Status>({ kind: "connecting" });
+	const [status, setStatus] = useState<Status>(() => kept.get(terminal)?.status ?? { kind: "connecting" });
 	const attach = useEffectEvent(() =>
 		held === undefined
 			? Promise.resolve({ kind: "failed" as const, error: t("noTerminals") })
 			: overlap((ctx) => held.plain.attach({ terminal }, ctx)),
 	);
 	const ready = held !== undefined;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a new terminal is a new view; texts are read as they show.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new terminal or pane visibility change updates the view; texts are read as they show.
 	useEffect(() => {
 		const element = box.current;
-		if (!ready || element === null) return;
+		if (!ready || !shown || element === null) return;
 		const known = kept.get(terminal);
 		if (known !== undefined) {
 			known.attach = attach as Kept["attach"];
@@ -139,6 +141,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			dispose,
 		};
 		kept.set(terminal, view);
+		setStatus(view.status);
 		const say = (status: Status) => {
 			view.status = status;
 			view.report(status);
@@ -199,17 +202,54 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			webgl = undefined;
 		}
 		let socket: WebSocket | undefined;
+		let connecting = false;
 		let stopped = false;
 		let retry: ReturnType<typeof setTimeout> | undefined;
+		let lastSent: { readonly cols: number; readonly rows: number } | undefined;
 		const sendSize = () => {
-			if (socket?.readyState === WebSocket.OPEN)
-				socket.send(JSON.stringify({ t: "size", cols: term.cols, rows: term.rows }));
+			if (socket?.readyState !== WebSocket.OPEN) return;
+			if (lastSent !== undefined && lastSent.cols === term.cols && lastSent.rows === term.rows) return;
+			lastSent = { cols: term.cols, rows: term.rows };
+			socket.send(JSON.stringify({ t: "size", cols: term.cols, rows: term.rows }));
 		};
 		/** The size Rex last said, when it isn't the one asked (a Rex app owns the terminal). */
 		let theirs: { readonly cols: number; readonly rows: number } | undefined;
+		let linesAboveBottom = 0;
+		let needsRestore = false;
+		let scrollFrame: number | undefined;
+		const captureScroll = () => {
+			if (view.hidden || needsRestore || !isLaidOut(host)) return;
+			linesAboveBottom = Math.max(0, term.buffer.active.baseY - term.buffer.active.viewportY);
+		};
+		const scrolled = term.onScroll(captureScroll);
+		const viewport = host.querySelector<HTMLElement>(".xterm-viewport");
+		viewport?.addEventListener("scroll", captureScroll, { passive: true });
+		const applyScroll = () => {
+			if (stopped || view.hidden || !isLaidOut(host)) return false;
+			const target = restoredScroll(
+				term.buffer.active.baseY,
+				linesAboveBottom,
+				viewport?.scrollHeight ?? 0,
+				viewport?.clientHeight ?? 0,
+			);
+			if (target.atBottom) term.scrollToBottom();
+			else term.scrollToLine(target.line);
+			if (viewport !== null) viewport.scrollTop = target.scrollTop;
+			term.refresh(0, term.rows - 1);
+			return true;
+		};
+		const scheduleRestore = () => {
+			if (stopped || view.hidden) return;
+			if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
+			applyScroll();
+			scrollFrame = requestAnimationFrame(() => {
+				scrollFrame = undefined;
+				if (applyScroll()) needsRestore = false;
+			});
+		};
 		/** Draws Rex's size inside the box: the font as large as fits, at most the usual. */
 		const fitTheirs = () => {
-			if (theirs === undefined) return;
+			if (theirs === undefined || view.hidden || !isLaidOut(host)) return;
 			term.options.fontSize = FONT_SIZE;
 			const room = fit.proposeDimensions();
 			if (room !== undefined && room.cols > 0 && room.rows > 0) {
@@ -220,7 +260,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			if (term.cols !== theirs.cols || term.rows !== theirs.rows) term.resize(theirs.cols, theirs.rows);
 		};
 		const refit = () => {
-			if (view.hidden) return;
+			if (view.hidden || !isLaidOut(host)) return;
 			// Asked anew at the usual font: Rex answers with the size that applies.
 			theirs = undefined;
 			term.options.fontSize = FONT_SIZE;
@@ -230,6 +270,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				// Not laid out yet: the next resize fits it.
 			}
 			sendSize();
+			if (needsRestore) scheduleRestore();
 		};
 		const observer = new ResizeObserver(refit);
 		observer.observe(element);
@@ -238,18 +279,27 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: "in", d: data }));
 		});
 		const connect = async () => {
-			const answer = await view.attach();
+			if (connecting || stopped) return;
+			connecting = true;
+			let answer: Awaited<ReturnType<Kept["attach"]>>;
+			try {
+				answer = await view.attach();
+			} finally {
+				connecting = false;
+			}
 			if (stopped) return;
 			if (answer.kind !== "done" || answer.value === undefined) {
 				say({ kind: "said", text: "error" in answer ? String(answer.error) : t("noTerminals") });
-				retry = setTimeout(connect, RETRY_MS * 2);
+				if (!view.hidden) retry = setTimeout(connect, RETRY_MS * 2);
 				return;
 			}
 			const opened = new WebSocket(socketUrl(answer.value.url, location));
 			opened.binaryType = "arraybuffer";
 			socket = opened;
+			lastSent = undefined;
 			// Messages that come before the fonts wait for them: drawn sooner, they'd be measured in a fallback's cells.
 			const handle = ({ data }: MessageEvent) => {
+				if (stopped) return;
 				if (data instanceof ArrayBuffer) {
 					term.write(new Uint8Array(data));
 					return;
@@ -276,11 +326,18 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				if (said.t === "init") {
 					delete host.dataset.preview;
 					term.reset();
-					term.write(said.vt ?? "");
+					linesAboveBottom = 0;
+					needsRestore = true;
 					say({ kind: "live" });
 					refit();
+					term.write(said.vt ?? "", () => {
+						linesAboveBottom = 0;
+						needsRestore = true;
+						scheduleRestore();
+					});
 				} else if (said.t === "resize" && typeof said.cols === "number" && typeof said.rows === "number") {
 					if (said.cols !== term.cols || said.rows !== term.rows || theirs !== undefined) {
+						lastSent = undefined;
 						theirs = { cols: said.cols, rows: said.rows };
 						fitTheirs();
 					}
@@ -291,6 +348,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				else if (said.t === "error") say({ kind: "said", text: said.message ?? t("noTerminals") });
 			};
 			opened.onmessage = (event) => {
+				if (stopped) return;
 				if (fontsIn) handle(event);
 				else early.push(() => handle(event));
 			};
@@ -321,15 +379,26 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		function show(box: HTMLDivElement) {
 			clearTimeout(expiry);
 			view.hidden = false;
+			lastSent = undefined;
 			box.append(host);
 			observer.disconnect();
 			observer.observe(box);
 			say(view.status);
 			refit();
+			if (needsRestore && scrollFrame === undefined) scheduleRestore();
+			if (socket === undefined && !connecting && retry === undefined) void connect();
 		}
 		function hide() {
 			if (stopped) return;
+			if (!needsRestore) linesAboveBottom = Math.max(0, term.buffer.active.baseY - term.buffer.active.viewportY);
 			view.hidden = true;
+			needsRestore = true;
+			clearTimeout(retry);
+			retry = undefined;
+			if (scrollFrame !== undefined) {
+				cancelAnimationFrame(scrollFrame);
+				scrollFrame = undefined;
+			}
 			view.report = () => undefined;
 			observer.disconnect();
 			host.remove();
@@ -350,15 +419,18 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			if (kept.get(terminal) === view) kept.delete(terminal);
 			clearTimeout(retry);
 			clearTimeout(expiry);
+			if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
 			observer.disconnect();
 			host.removeEventListener("contextmenu", rightClick);
+			viewport?.removeEventListener("scroll", captureScroll);
 			host.remove();
+			scrolled.dispose();
 			typed.dispose();
 			socket?.close();
 			term.dispose();
 		}
 		return () => hide();
-	}, [ready, terminal]);
+	}, [ready, terminal, shown]);
 	return (
 		<div className={styles.rex} data-rex-terminal={terminal}>
 			{status.kind === "live" ? null : (

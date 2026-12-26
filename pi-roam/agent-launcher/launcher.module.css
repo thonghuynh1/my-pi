@@ -236,10 +236,10 @@
 }
 
 .rexScreen {
+	position: relative;
 	flex: 1;
 	min-block-size: 0;
 	min-inline-size: 0;
-	padding: 6px 8px;
 	overflow: hidden;
 }
 
@@ -249,8 +249,8 @@
 
 /* A terminal's own element, moved between the views that show it. */
 .rexHost {
-	width: 100%;
-	height: 100%;
+	position: absolute;
+	inset: 6px 8px;
 	transition: opacity 120ms;
 }
 

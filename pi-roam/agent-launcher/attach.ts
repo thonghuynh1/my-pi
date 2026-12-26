@@ -31,6 +31,7 @@ import { RexControl, rexSocket } from "./rex.ts";
 import type { RexLink } from "./rex-link.ts";
 import { screens } from "./screens.ts";
 import { helloOf, readWelcome, TerminalStream } from "./stream.ts";
+import { isOwnResize } from "./viewport.ts";
 
 export const ATTACH_PATH = agentLauncherPlugin.route("attach");
 
@@ -98,7 +99,13 @@ async function attach(socket: WebSocketHandle, request: HttpRequest, link: RexLi
 		const { content } = await control.call<{ content?: string }>("com.superlogical.terminal.format", {
 			session_id: session,
 			block_id: terminal,
-			args: { format: "vt", area: { from: { tag: "active", x: 0, y: 0 } }, extra_cursor: true, extra_style: true, extra_palette: true },
+			args: {
+				format: "vt",
+				area: { from: { tag: "active", x: 0, y: 0 } },
+				extra_cursor: true,
+				extra_style: true,
+				extra_palette: true,
+			},
 		});
 		await screens.save(terminal, content ?? "");
 	};
@@ -125,29 +132,51 @@ async function attach(socket: WebSocketHandle, request: HttpRequest, link: RexLi
 
 	/** The size the page asked last, and whether this view owns the terminal. */
 	let wanted: { readonly cols: number; readonly rows: number } | undefined;
+	let applied: { readonly cols: number; readonly rows: number } | undefined;
 	let mine = false;
 	let me: string | undefined;
+	let claiming = false;
+	let reclaim = false;
 	const ids = { session_id: session, block_id: terminal };
 	/** Claims the terminal and asks for the page's size; tells the page the size Rex keeps where that isn't it. */
 	const claim = async () => {
-		if (wanted === undefined) return;
-		const size = wanted;
-		const owned = await control.call<{ blocks?: { block_id?: string; owner?: string }[] }>("session.own_block", {
-			session_id: session,
-			block_ids: [terminal],
-			mode: "take",
-		});
-		me = owned.blocks?.find((each) => each.block_id === terminal)?.owner ?? me;
-		mine = true;
-		// Rex names the width `columns`.
-		await control.call("com.superlogical.terminal.resize", { ...ids, args: { columns: size.cols, rows: size.rows } });
-		const now = await control.call<{ columns?: number; rows?: number }>("com.superlogical.terminal.size", ids);
-		if (
-			typeof now.columns === "number" &&
-			typeof now.rows === "number" &&
-			(now.columns !== size.cols || now.rows !== size.rows)
-		)
-			send(socket, { t: "resize", cols: now.columns, rows: now.rows });
+		if (claiming) return;
+		claiming = true;
+		try {
+			while (reclaim || (wanted !== undefined && wanted !== applied)) {
+				reclaim = false;
+				const size = wanted;
+				const owned = await control.call<{ blocks?: { block_id?: string; owner?: string }[] }>(
+					"session.own_block",
+					{
+						session_id: session,
+						block_ids: [terminal],
+						mode: "take",
+					},
+				);
+				me = owned.blocks?.find((each) => each.block_id === terminal)?.owner ?? me;
+				mine = true;
+				if (size === undefined) continue;
+				if (wanted !== size) continue;
+				// Rex names the width `columns`.
+				await control.call("com.superlogical.terminal.resize", {
+					...ids,
+					args: { columns: size.cols, rows: size.rows },
+				});
+				if (wanted !== size) continue;
+				const now = await control.call<{ columns?: number; rows?: number }>("com.superlogical.terminal.size", ids);
+				if (wanted !== size) continue;
+				applied = size;
+				if (
+					typeof now.columns === "number" &&
+					typeof now.rows === "number" &&
+					(now.columns !== size.cols || now.rows !== size.rows)
+				)
+					send(socket, { t: "resize", cols: now.columns, rows: now.rows });
+			}
+		} finally {
+			claiming = false;
+		}
 	};
 	let stream: TerminalStream | undefined;
 	/** snapshot: until Rex's first message; syncing: while the screen is read; live: output goes to the page. */
@@ -191,8 +220,9 @@ async function attach(socket: WebSocketHandle, request: HttpRequest, link: RexLi
 			}
 			const { message } = part;
 			if (message.type === "resize") {
-				if (me !== undefined && typeof message.owner === "string" && message.owner !== me) mine = false;
-				send(socket, { t: "resize", cols: message.cols, rows: message.rows });
+				const own = isOwnResize(message.owner, me);
+				if (me !== undefined && typeof message.owner === "string" && !own) mine = false;
+				if (!own && !claiming) send(socket, { t: "resize", cols: message.cols, rows: message.rows });
 			} else if (message.type === "theme")
 				send(socket, {
 					t: "theme",
@@ -223,12 +253,16 @@ async function attach(socket: WebSocketHandle, request: HttpRequest, link: RexLi
 		}
 		if (asked.t === "in" && typeof asked.d === "string" && asked.d.length <= 65_536) {
 			// Typing here takes the terminal back from another client.
-			if (!mine) claim().catch((error: unknown) => reportError("agent launcher: a terminal was not claimed", error));
+			if (!mine) {
+				reclaim = true;
+				claim().catch((error: unknown) => reportError("agent launcher: a terminal was not claimed", error));
+			}
 			control
 				.call("com.superlogical.terminal.input", { ...ids, args: { parts: [{ text: asked.d }] } })
 				.catch(() => undefined);
 		} else if (asked.t === "size" && isSize(asked.cols) && isSize(asked.rows)) {
 			wanted = { cols: asked.cols, rows: asked.rows };
+			applied = undefined;
 			claim().catch((error: unknown) => reportError("agent launcher: a terminal was not resized", error));
 		}
 	});

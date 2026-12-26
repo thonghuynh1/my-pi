@@ -1,6 +1,6 @@
 // What a plan's files say, in a few numbers. Pure: the files' text in, the numbers out.
 
-import type { Stage } from "./contract.ts";
+import type { Live, LiveEntry, LiveStage, Stage } from "./contract.ts";
 
 const DONE_TASK = /^(closed|done|resolved|verified|completed?)$/i;
 
@@ -74,4 +74,64 @@ export function flowOf(spec: unknown): FlowFacts {
 		changed: steps.filter((step) => step.change === "new" || step.change === "removed").length,
 		openOnSteps: [...open].filter((id) => onSteps.has(id)).length,
 	};
+}
+
+const LIVE_STAGES: readonly LiveStage[] = ["explore", "edit", "test", "commit", "review", "blocked", "done"];
+/** Live work older than this greys and no longer puts its plan first. */
+export const LIVE_FRESH_MS = 10 * 60 * 1000;
+/** The history entries kept for the page. */
+const LIVE_HISTORY = 5;
+
+const record = (value: unknown): Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
+
+/** The titles of a spec's plan steps by id. */
+function stepTitles(spec: unknown): Map<string, string> {
+	const steps = list(record(record(spec).plan).steps);
+	return new Map(
+		steps.flatMap((step) => (typeof step.id === "string" ? [[step.id, text(step.title) ?? step.id]] : [])),
+	);
+}
+
+function entryOf(raw: unknown, titles: Map<string, string>, atKey: string): LiveEntry | undefined {
+	const item = record(raw);
+	const step = text(item.step);
+	const stage = LIVE_STAGES.find((known) => known === item.stage);
+	const at = Date.parse(String(item[atKey]));
+	if (step === undefined || stage === undefined || Number.isNaN(at) || typeof item.note !== "string") return undefined;
+	const commit = text(item.commit);
+	return {
+		at: at as LiveEntry["at"],
+		step,
+		stepTitle: titles.get(step) ?? step,
+		stage,
+		note: item.note,
+		...(commit === undefined ? {} : { commit }),
+	};
+}
+
+/** What a plan's live.json says, with its steps' titles from the spec; undefined where it is missing or not valid. */
+export function liveOf(raw: unknown, spec: unknown): Live | undefined {
+	const root = record(raw);
+	const agent = text(root.agent);
+	const titles = stepTitles(spec);
+	const head = entryOf(root, titles, "updatedAt");
+	if (root.schemaVersion !== 1 || agent === undefined || head === undefined) return undefined;
+	const model = text(root.model);
+	const history = Array.isArray(root.history) ? root.history : [];
+	return {
+		...head,
+		agent,
+		...(model === undefined ? {} : { model }),
+		history: history
+			.map((item) => entryOf(item, titles, "at"))
+			.filter((item): item is LiveEntry => item !== undefined)
+			.slice(0, LIVE_HISTORY),
+	};
+}
+
+/** Whether `live` was said in the last ten minutes. */
+export function isFresh(live: Live | undefined, now: number): boolean {
+	return live !== undefined && now - live.at < LIVE_FRESH_MS;
 }

@@ -15,6 +15,7 @@ export const PLAN_FILES = [
 	"plan.md",
 	"verification.md",
 	"feedback.md",
+	"live.json",
 ] as const;
 
 /** The folders under `root` with a plan's spec. */

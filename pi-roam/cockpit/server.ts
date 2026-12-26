@@ -7,7 +7,7 @@ import { admitOwner, Http } from "@earendil-works/pi-roam/v1/server";
 import { checkCockpit, NOT_CHECKED } from "./check.ts";
 import { Cockpit, HasCockpit, type Plan } from "./contract.ts";
 import { lastChange, plansOf } from "./repo.ts";
-import { countTasks, flowOf, stageOf } from "./summary.ts";
+import { countTasks, flowOf, isFresh, liveOf, stageOf } from "./summary.ts";
 import { ORIGINS, type Read, Viewer } from "./viewer.ts";
 
 /** How often the files are looked at while a page watches. */
@@ -28,17 +28,19 @@ function parseJson(raw: string | undefined): unknown {
 }
 
 /** `read` with what code-viewer doesn't say: the tasks, the stage and the last change. */
-async function planOf({ folder, decisions, ...read }: Read): Promise<Plan> {
+export async function planOf({ folder, decisions, ...read }: Read): Promise<Plan> {
 	const names = (await readdir(join(folder, "tasks")).catch(() => [])).filter((name) => name.endsWith(".md"));
-	const [plan, verification, spec, changed, ...bodies] = await Promise.all([
+	const [plan, verification, spec, live, changed, ...bodies] = await Promise.all([
 		text(join(folder, "plan.md")),
 		text(join(folder, "verification.md")),
 		text(join(folder, "plan.spec.json")),
+		text(join(folder, "live.json")),
 		lastChange(folder),
 		...names.map((name) => text(join(folder, "tasks", name))),
 	]);
 	const tasks = countTasks(bodies.map((body) => body ?? ""));
 	const stage = stageOf({ decisions, plan, verification, tasks, openFeedback: read.feedback.open });
+	const working = liveOf(parseJson(live), parseJson(spec));
 	return {
 		...read,
 		waiting: decisions.waiting,
@@ -48,6 +50,7 @@ async function planOf({ folder, decisions, ...read }: Read): Promise<Plan> {
 		// The cockpit matters while the grill runs: a built slice's old cockpit is not a problem now.
 		cockpit: stage === "grill" || stage === "plan" ? await checkCockpit(folder) : NOT_CHECKED,
 		changed: { file: changed.file, at: Math.round(changed.at) as Plan["changed"]["at"] },
+		...(working === undefined ? {} : { live: working }),
 	};
 }
 
@@ -116,7 +119,11 @@ export default defineFacet((host, self) => {
 							if (now === seen && state.value.status === "ready") return;
 							const read = await viewer.read(plans.root);
 							const all = await Promise.all(read.plans.map(planOf));
-							all.sort((a, b) => b.changed.at - a.changed.at);
+							const at = Date.now();
+							all.sort(
+								(a, b) =>
+									Number(isFresh(b.live, at)) - Number(isFresh(a.live, at)) || b.changed.at - a.changed.at,
+							);
 							say({ status: "ready", problem: "", plans: all, url: read.url });
 							seen = now;
 						} catch (error) {

@@ -1,10 +1,38 @@
 // What the page asks the server: whether a folder's repo has a cockpit, and what its plans say now.
 
-import { arr, bool, EpochMs, int, obj, oneOf, Server, type Static, str } from "@earendil-works/pi-roam/v1";
+import { arr, bool, EpochMs, int, obj, oneOf, opt, Server, type Static, str } from "@earendil-works/pi-roam/v1";
 import { cockpitPlugin } from "./plugin.ts";
 
 export const Stage = oneOf("grill", "plan", "build", "verify", "done");
 export type Stage = Static<typeof Stage>;
+
+export const LiveStage = oneOf("explore", "edit", "test", "commit", "review", "blocked", "done");
+export type LiveStage = Static<typeof LiveStage>;
+
+/** One thing an agent said it did (`live.json`'s `history`). */
+export const LiveEntry = obj({
+	at: EpochMs,
+	step: str(),
+	stepTitle: str(),
+	stage: LiveStage,
+	note: str(),
+	commit: opt(str()),
+});
+export type LiveEntry = Static<typeof LiveEntry>;
+
+/** What the agent building the plan works on now, as its `live.json` says; `history` newest first, a few. */
+export const Live = obj({
+	agent: str(),
+	model: opt(str()),
+	step: str(),
+	stepTitle: str(),
+	stage: LiveStage,
+	note: str(),
+	commit: opt(str()),
+	at: EpochMs,
+	history: arr(LiveEntry),
+});
+export type Live = Static<typeof Live>;
 
 /** One plan (a slice, or a feature of one plan) as its files say it. */
 export const Plan = obj({
@@ -26,6 +54,8 @@ export const Plan = obj({
 	cockpit: obj({ checked: bool(), ok: bool(), problems: arr(str()) }),
 	/** The file of the plan changed last, and when. */
 	changed: obj({ file: str(), at: EpochMs }),
+	/** The agent at work on it (`live.json`), where it says. */
+	live: opt(Live),
 });
 export type Plan = Static<typeof Plan>;
 

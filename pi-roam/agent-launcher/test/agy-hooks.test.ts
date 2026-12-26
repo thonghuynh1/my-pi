@@ -78,11 +78,12 @@ it("tells Pi a turn started and settled, and answers agy even when Pi is away", 
 		// A shared hook: the terminal from REX_BLOCK.
 		process.env.REX_BLOCK = "block:01ab";
 		try {
-			assert.equal(await run("Stop", "-", "codex"), "");
+			assert.equal(await run("Stop", "-", "codex", { session_id: "s1" }), "");
 		} finally {
 			delete process.env.REX_BLOCK;
 		}
 		assert.equal(calls.length, 5);
+		assert.equal(calls[4]?.conversation, "s1");
 	} finally {
 		server.close();
 		await rm(home, { recursive: true, force: true });

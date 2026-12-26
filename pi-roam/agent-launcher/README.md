@@ -22,7 +22,8 @@ Pi's computer (`rex server install --user` starts it at sign-in).
 agent's interrupt), Ctrl+Shift+C copies, Ctrl+V pastes, and a right click copies the selection or pastes. While an agent
 takes the mouse (agy, Claude Code), hold Shift to select.
 
-**After Rex restarts**, each Antigravity comes back with its own conversation: agy's hooks tell the launcher which one,
+**After Rex restarts**, each Codex comes back in its own session the same way (its launch line plus `resume <id>`;
+Claude Code tells Rex itself), and each Antigravity comes back with its own conversation: agy's hooks tell the launcher which one,
 and the launcher starts it again as `agy --conversation <id> --add-dir <hooks>` (the conversation it is in now, also after a
 new one was started inside with /new or /clear). In Rex's `init.lua`, neither agy resume rule may list `--add-dir`, so Rex
 leaves these terminals to the launcher (its rules would bring back `agy --continue`, or the conversation agy started in).

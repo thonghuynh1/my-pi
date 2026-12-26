@@ -87,11 +87,14 @@ export default defineFacet((host) => {
 							await writeKey(terminal, url, token);
 							await watch.key({ terminal, hash: hashToken(token) }, ctx);
 							const shim = { command: process.execPath, args: [SHIM, terminal] };
-							return await connected(command, shim, {
+							const typed = await connected(command, shim, {
 								config: (agent, config) => writeConfig(terminal, agent, config),
 								hooks: (agent, events, form) => writeHooks(terminal, agent, events, { direct: form === "direct", shared: form === "shared" }),
 								agyHooks: () => writeAgyHooks(terminal),
 							});
+							// Kept to bring it back in its conversation after Rex restarts (resume.ts).
+							await watch.line({ terminal, line: typed }, ctx);
+							return typed;
 						} catch (error) {
 							// The agent starts all the same, only not connected to Pi.
 							reportError("agent launcher: an agent is not connected to the bridge", error);

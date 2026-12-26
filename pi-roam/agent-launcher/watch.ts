@@ -21,7 +21,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { matchesHash } from "@earendil-works/pi-roam/v1/server";
 import { dropFiles, hooksFolderOf, pruneFiles } from "./bridge-files.ts";
-import { isConversationId, Resumes, resumeLine } from "./resume.ts";
+import { isConversationId, Resumes, resumeLine, resumeLineOf } from "./resume.ts";
 import { screens } from "./screens.ts";
 import { Launched, RexTerminal, RunningAgent } from "./contract.ts";
 import { detect } from "./detect.ts";
@@ -51,6 +51,8 @@ export const AgentWatch = agentLauncherPlugin.local("watch", {
 		/** The agents running in `session`. */
 		of: method(obj({ session: str() }), obj({ agents: arr(RunningAgent) })),
 		launched: method(Launched),
+		/** The command line `terminal`'s agent was started with, as typed (resume.ts). */
+		line: method(obj({ terminal: RexTerminal, line: str() })),
 		seen: method(obj({ terminal: RexTerminal })),
 	},
 });
@@ -78,6 +80,17 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 		const keys = new Map<RexTerminal, string>();
 		/** Each agy's conversation (resume.ts), and the terminals waiting to be resumed since Rex restarted. */
 		const conversations = new Map<RexTerminal, string>();
+		/** Each agent's command line as typed. */
+		const lines = new Map<RexTerminal, string>();
+		/** The line that brings `terminal`'s agent back in its conversation; an Antigravity started before lines were kept
+		 * gets the one its hooks folder makes. */
+		const lineOf = (terminal: RexTerminal): string | undefined => {
+			const conversation = conversations.get(terminal);
+			if (conversation === undefined) return undefined;
+			const launched = lines.get(terminal);
+			if (launched !== undefined) return resumeLineOf(launched, conversation);
+			return watched.get(terminal)?.name.startsWith("Antigravity") ? resumeLine(conversation, hooksFolderOf(terminal)) : undefined;
+		};
 		const resumes = new Resumes();
 		/** When the Rex server last seen started; undefined until read from the store. */
 		let rexStarted: string | undefined;
@@ -104,6 +117,7 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			watched.delete(terminal);
 			keys.delete(terminal);
 			conversations.delete(terminal);
+			lines.delete(terminal);
 			resumes.forget(terminal);
 			await store.forget({ terminal }, ctx);
 			await dropFiles(terminal);
@@ -119,7 +133,9 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			const started = await link.started().catch(() => "");
 			if (started !== "" && started !== rexStarted) {
 				if (rexStarted !== undefined && rexStarted !== "") {
-					const again = [...conversations.keys()].filter((terminal) => watched.get(terminal)?.shell === false);
+					const again = [...conversations.keys()].filter(
+						(terminal) => watched.get(terminal)?.shell === false && lineOf(terminal) !== undefined,
+					);
 					for (const terminal of again) {
 						const agent = watched.get(terminal);
 						if (agent !== undefined) agent.track = new Track();
@@ -141,11 +157,11 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 				if (agent.shell) continue;
 				if (resumes.has(terminal)) {
 					const step = resumes.saw(terminal, detect(screen.title, screen.lines), Date.now());
-					const conversation = conversations.get(terminal);
 					if (step === "wait") continue;
-					if (step === "type" && conversation !== undefined) {
+					const again = step === "type" ? lineOf(terminal) : undefined;
+					if (again !== undefined) {
 						await link
-							.send(terminal, resumeLine(conversation, hooksFolderOf(terminal)))
+							.send(terminal, again)
 							.catch((error: unknown) => reportError("agent launcher: an Antigravity was not resumed", error));
 						continue;
 					}
@@ -169,6 +185,7 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			for (const { terminal, hash } of (await store.keys.all.page({}, 500, ctx)).items) keys.set(terminal, hash);
 			for (const { terminal, conversation } of (await store.conversations.all.page({}, 500, ctx)).items)
 				conversations.set(terminal, conversation);
+			for (const { terminal, line } of (await store.lines.all.page({}, 500, ctx)).items) lines.set(terminal, line);
 			rexStarted = (await store.facts.all.page({}, 50, ctx)).items.find(({ name }) => name === "rex-started")?.value ?? "";
 			await screens.prune().catch(() => undefined);
 			await pruneFiles(new Set(keys.keys())).catch((error: unknown) =>
@@ -199,6 +216,11 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			launched: async ({ session, terminal, shell, name }, ctx) => {
 				await store.keep({ session, terminal, shell }, ctx);
 				add(session, terminal, shell, name);
+				return null;
+			},
+			line: async ({ terminal, line }, ctx) => {
+				lines.set(terminal, line);
+				await store.line({ terminal, line }, ctx);
 				return null;
 			},
 			key: async ({ terminal, hash }, ctx) => {

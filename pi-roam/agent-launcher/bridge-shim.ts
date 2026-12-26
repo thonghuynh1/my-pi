@@ -65,8 +65,9 @@ async function hook(event, agent) {
 	let told = false;
 	const key = keyOf();
 	if (key !== undefined && local(key.url) && state !== undefined) {
-		// agy tells its conversation too: what brings each terminal back with its own after Rex restarts.
-		const conversation = typeof payload.conversationId === "string" ? { conversation: payload.conversationId } : {};
+		// agy (conversationId) and Codex (session_id) tell their conversation too: what brings each terminal back with its own after Rex restarts.
+		const said = typeof payload.conversationId === "string" ? payload.conversationId : payload.session_id;
+		const conversation = typeof said === "string" ? { conversation: said } : {};
 		const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "pi_status", arguments: { state, ...conversation } } };
 		try {
 			told = (await post(key, JSON.stringify(call), AbortSignal.timeout(5000))).ok;

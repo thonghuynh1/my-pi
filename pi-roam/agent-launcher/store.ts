@@ -29,6 +29,9 @@ export const LaunchedStore = agentLauncherPlugin.local("store", {
 		conversations: queries(obj({ terminal: RexTerminal, conversation: str() }), { all: obj({}) }),
 		conversation: method(obj({ terminal: RexTerminal, conversation: str() })),
 		/** Facts the watch keeps across restarts: `rex-started`, when the Rex server it saw last started. */
+		/** The command line each agent was started with, as typed: the start of its resume line. */
+		lines: queries(obj({ terminal: RexTerminal, line: str() }), { all: obj({}) }),
+		line: method(obj({ terminal: RexTerminal, line: str() })),
 		facts: queries(obj({ name: str(), value: str() }), { all: obj({}) }),
 		fact: method(obj({ name: str(), value: str() })),
 		keep: method(obj({ session: SessionId, terminal: RexTerminal, shell: bool() })),
@@ -63,6 +66,12 @@ const Conversations = agentLauncherPlugin.table("conversations", {
 	key: ["terminal"],
 });
 
+const Lines = agentLauncherPlugin.table("lines", {
+	version: 1,
+	columns: { terminal: str<RexTerminal>(), line: str() },
+	key: ["terminal"],
+});
+
 const Facts = agentLauncherPlugin.table("facts", {
 	version: 1,
 	columns: { name: str(), value: str() },
@@ -77,7 +86,18 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const keys = self.table(Keys);
 		const conversations = self.table(Conversations);
 		const facts = self.table(Facts);
+		const lines = self.table(Lines);
 		return {
+			lines: self.queries(
+				lines,
+				{ map: ({ terminal, line }) => ({ terminal, line }), reads: ["terminal", "line"] },
+				{ all: (_args: Record<never, never>) => query(Lines) },
+			),
+			line: (row, ctx) =>
+				self.tx(async (tx) => {
+					tx.put(lines, row);
+					return null;
+				}, ctx),
 			conversations: self.queries(
 				conversations,
 				{ map: ({ terminal, conversation }) => ({ terminal, conversation }), reads: ["terminal", "conversation"] },
@@ -130,6 +150,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.delete(shells, { terminal });
 					tx.delete(keys, { terminal });
 					tx.delete(conversations, { terminal });
+					tx.delete(lines, { terminal });
 					return null;
 				}, ctx),
 		};

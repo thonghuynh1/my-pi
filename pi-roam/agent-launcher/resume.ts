@@ -23,6 +23,19 @@ export function resumeLine(conversation: string, hooks: string): string {
 	return `agy --conversation ${conversation} --add-dir '${hooks}'`;
 }
 
+/**
+ * The line that brings back the agent a terminal was started with (`launched`, as typed) in `conversation`: agy and
+ * Codex, whose command lines never hold the conversation they are in; undefined for another (Claude Code tells Rex
+ * itself, with OSC 7577).
+ */
+export function resumeLineOf(launched: string, conversation: string): string | undefined {
+	if (!isConversationId(conversation)) return undefined;
+	const program = launched.trim().split(/\s+/)[0];
+	if (program === "agy") return `${launched.trim()} --conversation ${conversation}`;
+	if (program === "codex") return `${launched.trim()} resume ${conversation}`;
+	return undefined;
+}
+
 /** The terminals waiting to be resumed since Rex restarted, and what each look of their screens does. */
 export class Resumes {
 	readonly #waiting = new Map<string, { since: number; shells: number }>();

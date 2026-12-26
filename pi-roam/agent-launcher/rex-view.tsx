@@ -248,7 +248,8 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			const opened = new WebSocket(socketUrl(answer.value.url, location));
 			opened.binaryType = "arraybuffer";
 			socket = opened;
-			opened.onmessage = ({ data }) => {
+			// Messages that come before the fonts wait for them: drawn sooner, they'd be measured in a fallback's cells.
+			const handle = ({ data }: MessageEvent) => {
 				if (data instanceof ArrayBuffer) {
 					term.write(new Uint8Array(data));
 					return;
@@ -264,7 +265,16 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 					background?: unknown;
 					cursor?: unknown;
 				};
+				if (said.t === "preview") {
+					// The last screen kept, dimmed until the live one comes (screens.ts on the server).
+					if (view.status.kind === "live") return;
+					term.reset();
+					term.write(said.vt ?? "");
+					host.dataset.preview = "";
+					return;
+				}
 				if (said.t === "init") {
+					delete host.dataset.preview;
 					term.reset();
 					term.write(said.vt ?? "");
 					say({ kind: "live" });
@@ -280,6 +290,10 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				} else if (said.t === "exit") say({ kind: "said", text: t("exited", String(said.code ?? "")) });
 				else if (said.t === "error") say({ kind: "said", text: said.message ?? t("noTerminals") });
 			};
+			opened.onmessage = (event) => {
+				if (fontsIn) handle(event);
+				else early.push(() => handle(event));
+			};
 			opened.onclose = ({ code }) => {
 				if (stopped || socket !== opened) return;
 				// Hidden: nobody to show a new connection to; the next view starts afresh.
@@ -290,14 +304,19 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				retry = setTimeout(connect, RETRY_MS);
 			};
 		};
-		// Measured with the fonts in: a fallback's cells would size the terminal wrong.
+		// Connected at once, drawn with the fonts in: a fallback's cells would size the terminal wrong. On a fresh page the
+		// fonts take about half a second, which the connection (and the kept screen it brings first) needn't wait for.
+		let fontsIn = false;
+		const early: (() => void)[] = [];
+		void connect();
 		const icons = document.fonts.load(`13px "${SYMBOLS_FAMILY}"`, "").catch(() => []);
 		void Promise.all([icons, document.fonts.ready]).then(() => {
 			if (stopped) return;
+			fontsIn = true;
 			// Glyphs drawn before the fonts came in are drawn again with them.
 			webgl?.clearTextureAtlas();
 			refit();
-			void connect();
+			for (const draw of early.splice(0)) draw();
 		});
 		function show(box: HTMLDivElement) {
 			clearTimeout(expiry);

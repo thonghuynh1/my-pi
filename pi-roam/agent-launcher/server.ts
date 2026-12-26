@@ -8,6 +8,7 @@ import { AGENTS } from "./agents.ts";
 import { attachPath, serveAttach } from "./attach.ts";
 import { bridgeUrl, connected, serveBridge } from "./bridge.ts";
 import { dropFiles, SHIM, writeAgyHooks, writeConfig, writeHooks, writeKey } from "./bridge-files.ts";
+import { screens } from "./screens.ts";
 import { Installed, type RexRow, type RexTerminal, RexTerminals, RunningAgents, SessionAgents } from "./contract.ts";
 import { fromMain } from "./talk.ts";
 import { serveFont } from "./font.ts";
@@ -95,6 +96,7 @@ export default defineFacet((host) => {
 							// The agent starts all the same, only not connected to Pi.
 							reportError("agent launcher: an agent is not connected to the bridge", error);
 							await dropFiles(terminal).catch(() => undefined);
+							await screens.drop(terminal).catch(() => undefined);
 							return command;
 						}
 					};

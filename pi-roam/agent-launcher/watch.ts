@@ -21,6 +21,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { matchesHash } from "@earendil-works/pi-roam/v1/server";
 import { dropFiles, pruneFiles } from "./bridge-files.ts";
+import { screens } from "./screens.ts";
 import { Launched, RexTerminal, RunningAgent } from "./contract.ts";
 import { detect } from "./detect.ts";
 import { agentLauncherPlugin } from "./plugin.ts";
@@ -96,6 +97,7 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			keys.delete(terminal);
 			await store.forget({ terminal }, ctx);
 			await dropFiles(terminal);
+			await screens.drop(terminal).catch(() => undefined);
 		};
 		const look = async (ctx: Context) => {
 			if (watched.size === 0) return tell();
@@ -129,6 +131,7 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 		};
 		self.onLive(async (ctx) => {
 			for (const { terminal, hash } of (await store.keys.all.page({}, 500, ctx)).items) keys.set(terminal, hash);
+			await screens.prune().catch(() => undefined);
 			await pruneFiles(new Set(keys.keys())).catch((error: unknown) =>
 				reportError("agent launcher: old bridge keys were not removed", error),
 			);

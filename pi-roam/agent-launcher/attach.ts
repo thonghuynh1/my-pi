@@ -29,6 +29,7 @@ import { RexTerminal } from "./contract.ts";
 import { agentLauncherPlugin } from "./plugin.ts";
 import { RexControl, rexSocket } from "./rex.ts";
 import type { RexLink } from "./rex-link.ts";
+import { screens } from "./screens.ts";
 import { helloOf, readWelcome, TerminalStream } from "./stream.ts";
 
 export const ATTACH_PATH = agentLauncherPlugin.route("attach");
@@ -70,8 +71,16 @@ async function attach(socket: WebSocketHandle, request: HttpRequest, link: RexLi
 		data.once("error", reject);
 	});
 	opened.catch(() => undefined);
+	/** Keeps the terminal's visible screen (nothing before it is known). */
+	let keepScreen = async (_control: RexControl): Promise<void> => undefined;
 	const end = () => {
-		opening.then((control) => control.close()).catch(() => undefined);
+		// The screen as it is now is the next view's first picture.
+		opening
+			.then(async (control) => {
+				await keepScreen(control).catch(() => undefined);
+				control.close();
+			})
+			.catch(() => undefined);
 		if (data.readyState === data.OPEN || data.readyState === data.CONNECTING) data.close(1000);
 	};
 	socket.once("close", end);
@@ -85,6 +94,17 @@ async function attach(socket: WebSocketHandle, request: HttpRequest, link: RexLi
 		return socket.close(CLOSE_GONE, "gone");
 	}
 	const { session, terminal } = row;
+	keepScreen = async (control) => {
+		const { content } = await control.call<{ content?: string }>("com.superlogical.terminal.format", {
+			session_id: session,
+			block_id: terminal,
+			args: { format: "vt", area: { from: { tag: "active", x: 0, y: 0 } }, extra_cursor: true, extra_style: true, extra_palette: true },
+		});
+		await screens.save(terminal, content ?? "");
+	};
+	// Its last screen at once, drawn dimmed while the connections start (screens.ts).
+	const last = await screens.get(terminal).catch(() => undefined);
+	if (last !== undefined) send(socket, { t: "preview", vt: last });
 	let control: RexControl;
 	try {
 		control = await opening;
@@ -149,6 +169,7 @@ async function attach(socket: WebSocketHandle, request: HttpRequest, link: RexLi
 		});
 		send(socket, { t: "init", vt: content ?? "" });
 		phase = "live";
+		keepScreen(control).catch(() => undefined);
 	};
 	data.on("message", (chunk: Buffer, binary: boolean) => {
 		if (!binary) return;

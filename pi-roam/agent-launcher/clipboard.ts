@@ -25,15 +25,17 @@ export function keyAction(key: Key, selected: boolean): "copy" | "paste" | "type
 }
 
 /**
- * Puts `text` on the clipboard: the Clipboard API where the page may (a secure address), else the page's old copy
- * command from a passing text field, which works in a key or click handler on any address.
+ * Puts `text` on the clipboard: uses the Clipboard API on secure contexts, or runs the synchronous textarea copy
+ * fallback inside the current user gesture when the Clipboard API is unavailable or fails.
  */
 export async function copyText(text: string): Promise<void> {
-	try {
-		await navigator.clipboard.writeText(text);
-		return;
-	} catch {
-		// Not a secure address, or not allowed: the old way.
+	if (typeof window !== "undefined" && window.isSecureContext && navigator.clipboard?.writeText) {
+		try {
+			await navigator.clipboard.writeText(text);
+			return;
+		} catch {
+			// Fall through to execCommand fallback below.
+		}
 	}
 	const field = document.createElement("textarea");
 	field.value = text;

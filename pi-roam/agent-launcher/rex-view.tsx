@@ -7,7 +7,7 @@ import { usePaneShown } from "@earendil-works/pi-roam/v1/web/layout";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type MouseEvent as ReactMouseEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 import { copyText, keyAction } from "./clipboard.ts";
 import { type RexTerminal, RexTerminals } from "./contract.ts";
 import { SYMBOLS_FAMILY, SYMBOLS_FONT_PATH } from "./font-path.ts";
@@ -15,7 +15,15 @@ import styles from "./launcher.module.css";
 import { messages } from "./messages.ts";
 import { socketUrl } from "./socket-url.ts";
 import { DEFAULT_THEME, themeOf } from "./theme.ts";
-import { isLaidOut, restoredScroll } from "./viewport.ts";
+import {
+	clampFontSize,
+	DEFAULT_FONT_SIZE,
+	filterMouseModes,
+	isLaidOut,
+	MAX_USER_FONT_SIZE,
+	MIN_USER_FONT_SIZE,
+	restoredScroll,
+} from "./viewport.ts";
 import { XTERM_CSS } from "./xterm-style.ts";
 
 const NO_READ = [] as const;
@@ -42,13 +50,40 @@ function addStyle(): void {
 	document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 }
 
-const FONT_SIZE = 13;
-const MIN_FONT_SIZE = 7;
+const MIN_SCALED_FONT_SIZE = 7;
+const FONT_SIZE_KEY = "tp.agent-launcher.fontSize";
+const COPIED_MS = 1200;
+
+function readFontSize(): number {
+	try {
+		const raw = localStorage.getItem(FONT_SIZE_KEY);
+		if (raw !== null) return clampFontSize(Number(raw));
+	} catch {
+		// Storage unavailable.
+	}
+	return DEFAULT_FONT_SIZE;
+}
+
+function writeFontSize(size: number): void {
+	try {
+		localStorage.setItem(FONT_SIZE_KEY, String(size));
+	} catch {
+		// Storage unavailable.
+	}
+}
 
 type Status =
 	| { readonly kind: "connecting" }
 	| { readonly kind: "live" }
 	| { readonly kind: "said"; readonly text: string };
+
+type UiState = {
+	readonly scrolledUp: boolean;
+	readonly hasSelection: boolean;
+	readonly copied: boolean;
+};
+
+const INITIAL_UI: UiState = { scrolledUp: false, hasSelection: false, copied: false };
 
 /** Monospace first, then fonts that hold the icons programs print (Nerd Font symbols, then Windows' own). */
 const FONTS = `"Cascadia Mono", "JetBrains Mono", Consolas, "${SYMBOLS_FAMILY}", "Symbols Nerd Font Mono", "Segoe UI Symbol", "Segoe UI Emoji", ui-monospace, monospace`;
@@ -77,6 +112,14 @@ function answerNothing(term: Terminal): void {
 	parser.registerDcsHandler({ intermediates: "$", final: "q" }, swallow);
 	parser.registerDcsHandler({ intermediates: "+", final: "q" }, swallow);
 	for (const osc of [4, 10, 11, 12, 17, 19, 104]) parser.registerOscHandler(osc, (data) => data.includes("?"));
+	// Ignore terminal mouse-tracking DECSET modes so plain click-and-drag always highlights text without Shift.
+	parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) => {
+		const codes = params.filter((value): value is number => typeof value === "number");
+		const { swallow: blocked, keep } = filterMouseModes(codes);
+		if (!blocked) return false;
+		if (keep.length > 0) term.write(`\x1b[?${keep.join(";")}h`);
+		return true;
+	});
 }
 
 /**
@@ -91,12 +134,19 @@ type Kept = {
 	/** Where its status goes: the view showing it; nowhere while hidden. */
 	report: (status: Status) => void;
 	status: Status;
+	reportUi: (ui: UiState) => void;
+	ui: UiState;
 	/** The showing view's way to ask for the socket. */
 	attach: () => Promise<{ kind: string; value?: { url: string }; error?: unknown }>;
 	hidden: boolean;
 	show(box: HTMLDivElement): void;
 	hide(): void;
 	dispose(): void;
+	setFontSize(size: number): void;
+	jumpToBottom(): void;
+	copySelection(): boolean;
+	pasteClipboard(): void;
+	interrupt(): void;
 };
 
 const kept = new Map<RexTerminal, Kept>();
@@ -109,6 +159,8 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 	const shown = usePaneShown();
 	const box = useRef<HTMLDivElement>(null);
 	const [status, setStatus] = useState<Status>(() => kept.get(terminal)?.status ?? { kind: "connecting" });
+	const [ui, setUi] = useState<UiState>(() => kept.get(terminal)?.ui ?? INITIAL_UI);
+	const [fontSize, setFontSizeState] = useState<number>(readFontSize);
 	const attach = useEffectEvent(() =>
 		held === undefined
 			? Promise.resolve({ kind: "failed" as const, error: t("noTerminals") })
@@ -119,10 +171,14 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 	useEffect(() => {
 		const element = box.current;
 		if (!ready || !shown || element === null) return;
+		const latestSize = readFontSize();
+		setFontSizeState(latestSize);
 		const known = kept.get(terminal);
 		if (known !== undefined) {
 			known.attach = attach as Kept["attach"];
 			known.report = setStatus;
+			known.reportUi = setUi;
+			known.setFontSize(latestSize);
 			known.show(element);
 			return () => known.hide();
 		}
@@ -131,20 +187,40 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		const host = document.createElement("div");
 		host.className = styles.rexHost ?? "";
 		element.append(host);
+		let baseFontSize = latestSize;
 		const view: Kept = {
 			report: setStatus,
 			status: { kind: "connecting" },
+			reportUi: setUi,
+			ui: INITIAL_UI,
 			attach: attach as Kept["attach"],
 			hidden: false,
 			show,
 			hide,
 			dispose,
+			setFontSize,
+			jumpToBottom,
+			copySelection,
+			pasteClipboard,
+			interrupt,
 		};
 		kept.set(terminal, view);
 		setStatus(view.status);
+		setUi(view.ui);
 		const say = (status: Status) => {
 			view.status = status;
 			view.report(status);
+		};
+		const updateUi = (patch: Partial<UiState>) => {
+			const next: UiState = { ...view.ui, ...patch };
+			if (
+				next.scrolledUp === view.ui.scrolledUp &&
+				next.hasSelection === view.ui.hasSelection &&
+				next.copied === view.ui.copied
+			)
+				return;
+			view.ui = next;
+			view.reportUi(next);
 		};
 		// A terminal's own colors, never the page's: Rex sends them only where they aren't its built-in ones, and a light
 		// page's text would be dark on the terminal's dark ground.
@@ -153,7 +229,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			cursorStyle: "bar",
 			cursorWidth: 2,
 			fontFamily: FONTS,
-			fontSize: FONT_SIZE,
+			fontSize: baseFontSize,
 			lineHeight: 1.24,
 			scrollback: 10_000,
 			theme: { ...DEFAULT_THEME },
@@ -166,12 +242,39 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		syncSurface(element);
 		answerNothing(term);
 		// Copy and paste as Windows Terminal does (clipboard.ts).
-		const copySelection = () => {
+		let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+		function copySelection(): boolean {
 			const text = term.getSelection();
-			if (text === "") return;
+			if (text === "") return false;
 			void copyText(text);
 			term.clearSelection();
-		};
+			updateUi({ hasSelection: false, copied: true });
+			clearTimeout(copiedTimer);
+			copiedTimer = setTimeout(() => {
+				copiedTimer = undefined;
+				if (!stopped) updateUi({ copied: false });
+			}, COPIED_MS);
+			term.focus();
+			return true;
+		}
+		function pasteClipboard(): void {
+			navigator.clipboard
+				?.readText()
+				.then((text) => {
+					if (!stopped && text !== "") term.paste(text);
+					if (!stopped) term.focus();
+				})
+				.catch(() => {
+					if (!stopped) term.focus();
+				});
+		}
+		function interrupt(): void {
+			if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: "in", d: "\x03" }));
+			term.focus();
+		}
+		const selectionChanged = term.onSelectionChange(() => {
+			if (!stopped) updateUi({ hasSelection: term.hasSelection() });
+		});
 		term.attachCustomKeyEventHandler((event) => {
 			const action = keyAction(event, term.hasSelection());
 			if (action === "copy") {
@@ -184,13 +287,11 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		});
 		const rightClick = (event: MouseEvent) => {
 			event.preventDefault();
-			if (term.hasSelection()) return copySelection();
-			navigator.clipboard
-				?.readText()
-				.then((text) => {
-					if (text !== "") term.paste(text);
-				})
-				.catch(() => {});
+			if (term.hasSelection()) {
+				copySelection();
+				return;
+			}
+			pasteClipboard();
 		};
 		host.addEventListener("contextmenu", rightClick);
 		const fit = new FitAddon();
@@ -229,6 +330,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		const captureScroll = () => {
 			if (view.hidden || needsRestore || !isLaidOut(host)) return;
 			linesAboveBottom = Math.max(0, term.buffer.active.baseY - term.buffer.active.viewportY);
+			updateUi({ scrolledUp: linesAboveBottom > 0 });
 		};
 		const scrolled = term.onScroll(captureScroll);
 		const viewport = host.querySelector<HTMLElement>(".xterm-viewport");
@@ -245,8 +347,15 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			else term.scrollToLine(target.line);
 			if (viewport !== null) viewport.scrollTop = target.scrollTop;
 			term.refresh(0, term.rows - 1);
+			updateUi({ scrolledUp: !target.atBottom });
 			return true;
 		};
+		function jumpToBottom(): void {
+			linesAboveBottom = 0;
+			needsRestore = false;
+			applyScroll();
+			term.focus();
+		}
 		const scheduleRestore = () => {
 			if (stopped || view.hidden) return;
 			if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
@@ -256,15 +365,15 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				if (applyScroll()) needsRestore = false;
 			});
 		};
-		/** Draws Rex's size inside the box: the font as large as fits, at most the usual. */
+		/** Draws Rex's size inside the box: the font as large as fits, at most the user's chosen size. */
 		const fitTheirs = () => {
 			if (theirs === undefined || view.hidden || !isLaidOut(host)) return;
-			term.options.fontSize = FONT_SIZE;
+			term.options.fontSize = baseFontSize;
 			const room = fit.proposeDimensions();
 			if (room !== undefined && room.cols > 0 && room.rows > 0) {
 				// One column spare: a scaled cell rounds up, and the last one would be cut.
 				const scale = Math.min(1, (room.cols - 1) / theirs.cols, room.rows / theirs.rows);
-				term.options.fontSize = Math.max(MIN_FONT_SIZE, Math.floor(FONT_SIZE * scale * 10) / 10);
+				term.options.fontSize = Math.max(MIN_SCALED_FONT_SIZE, Math.floor(baseFontSize * scale * 10) / 10);
 			}
 			if (term.cols !== theirs.cols || term.rows !== theirs.rows) term.resize(theirs.cols, theirs.rows);
 		};
@@ -272,7 +381,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			if (view.hidden || !isLaidOut(host)) return;
 			// Asked anew at the usual font: Rex answers with the size that applies.
 			theirs = undefined;
-			term.options.fontSize = FONT_SIZE;
+			term.options.fontSize = baseFontSize;
 			try {
 				fit.fit();
 			} catch {
@@ -281,6 +390,17 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			sendSize();
 			if (needsRestore) scheduleRestore();
 		};
+		function setFontSize(size: number): void {
+			const clamped = clampFontSize(size);
+			if (clamped === baseFontSize) return;
+			baseFontSize = clamped;
+			webgl?.clearTextureAtlas();
+			lastSent = undefined;
+			if (!view.hidden) {
+				refit();
+				term.focus();
+			}
+		}
 		const observer = new ResizeObserver(refit);
 		observer.observe(element);
 		let expiry: ReturnType<typeof setTimeout> | undefined;
@@ -395,6 +515,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			observer.disconnect();
 			observer.observe(box);
 			say(view.status);
+			view.reportUi(view.ui);
 			refit();
 			if (needsRestore && scrollFrame === undefined) scheduleRestore();
 			if (socket === undefined && !connecting && retry === undefined) void connect();
@@ -411,6 +532,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				scrollFrame = undefined;
 			}
 			view.report = () => undefined;
+			view.reportUi = () => undefined;
 			observer.disconnect();
 			host.remove();
 			expiry = setTimeout(dispose, KEEP_MS);
@@ -430,11 +552,13 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			if (kept.get(terminal) === view) kept.delete(terminal);
 			clearTimeout(retry);
 			clearTimeout(expiry);
+			clearTimeout(copiedTimer);
 			if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
 			observer.disconnect();
 			host.removeEventListener("contextmenu", rightClick);
 			viewport?.removeEventListener("scroll", captureScroll);
 			host.remove();
+			selectionChanged.dispose();
 			scrolled.dispose();
 			typed.dispose();
 			socket?.close();
@@ -442,6 +566,29 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		}
 		return () => hide();
 	}, [ready, terminal, shown]);
+	useEffect(() => {
+		if (!shown) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			const active = kept.get(terminal);
+			if (active === undefined || !active.ui.hasSelection) return;
+			if (window.getSelection()?.toString()) return;
+			if (keyAction(event, true) === "copy") {
+				event.preventDefault();
+				active.copySelection();
+			}
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [terminal, shown]);
+	const changeFontSize = (next: number) => {
+		const clamped = clampFontSize(next);
+		writeFontSize(clamped);
+		setFontSizeState(clamped);
+		kept.get(terminal)?.setFontSize(clamped);
+	};
+	const keepSelection = (event: ReactMouseEvent) => {
+		event.preventDefault();
+	};
 	return (
 		<div className={styles.rex} data-rex-terminal={terminal}>
 			{status.kind === "live" ? null : (
@@ -449,7 +596,96 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 					{status.kind === "connecting" ? t("connecting") : status.text}
 				</p>
 			)}
-			<div className={styles.rexScreen} ref={box} />
+			<div className={styles.rexScreen} ref={box}>
+				<div
+					className={styles.rexToolbar}
+					data-active={ui.hasSelection || ui.copied ? "true" : "false"}
+					data-rex-toolbar=""
+				>
+					{ui.hasSelection || ui.copied ? (
+						<>
+							<button
+								className={styles.rexToolBtn}
+								data-copied={ui.copied ? "true" : "false"}
+								data-emphasis={ui.hasSelection && !ui.copied ? "true" : "false"}
+								data-rex-action="copy"
+								onClick={() => kept.get(terminal)?.copySelection()}
+								onMouseDown={keepSelection}
+								type="button"
+							>
+								{ui.copied ? t("copied") : t("copy")}
+							</button>
+							<span aria-hidden className={styles.rexToolSep} />
+						</>
+					) : null}
+					<button
+						className={styles.rexToolBtn}
+						data-rex-action="paste"
+						onClick={() => kept.get(terminal)?.pasteClipboard()}
+						onMouseDown={keepSelection}
+						type="button"
+					>
+						{t("paste")}
+					</button>
+					<span aria-hidden className={styles.rexToolSep} />
+					<button
+						aria-label={t("smallerFont")}
+						className={styles.rexToolBtn}
+						data-rex-action="font-down"
+						disabled={fontSize <= MIN_USER_FONT_SIZE}
+						onClick={() => changeFontSize(fontSize - 1)}
+						onMouseDown={keepSelection}
+						title={t("smallerFont")}
+						type="button"
+					>
+						A-
+					</button>
+					<button
+						aria-label={t("resetFont")}
+						className={styles.rexToolBtn}
+						data-rex-action="font-reset"
+						onClick={() => changeFontSize(DEFAULT_FONT_SIZE)}
+						onMouseDown={keepSelection}
+						title={t("resetFont")}
+						type="button"
+					>
+						{fontSize}
+					</button>
+					<button
+						aria-label={t("largerFont")}
+						className={styles.rexToolBtn}
+						data-rex-action="font-up"
+						disabled={fontSize >= MAX_USER_FONT_SIZE}
+						onClick={() => changeFontSize(fontSize + 1)}
+						onMouseDown={keepSelection}
+						title={t("largerFont")}
+						type="button"
+					>
+						A+
+					</button>
+					<span aria-hidden className={styles.rexToolSep} />
+					<button
+						className={styles.rexToolBtn}
+						data-rex-action="interrupt"
+						onClick={() => kept.get(terminal)?.interrupt()}
+						onMouseDown={keepSelection}
+						type="button"
+					>
+						{t("interrupt")}
+					</button>
+				</div>
+				{ui.scrolledUp ? (
+					<button
+						className={styles.rexJumpBottom}
+						data-rex-action="jump-bottom"
+						onClick={() => kept.get(terminal)?.jumpToBottom()}
+						onMouseDown={keepSelection}
+						type="button"
+					>
+						{`↓ ${t("jumpBottom")}`}
+					</button>
+				) : null}
+			</div>
 		</div>
 	);
 }

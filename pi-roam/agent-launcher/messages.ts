@@ -41,5 +41,13 @@ export const messages = agentLauncherPlugin.messages({
 		rexSession: "Rex session",
 		show: "Show",
 		rexDown: (why: string) => `Rex can't be reached: ${why}`,
+		copy: "Copy",
+		copied: "Copied",
+		paste: "Paste",
+		interrupt: "Ctrl+C",
+		jumpBottom: "Bottom",
+		smallerFont: "Decrease font size",
+		largerFont: "Increase font size",
+		resetFont: "Reset font size",
 	},
 });

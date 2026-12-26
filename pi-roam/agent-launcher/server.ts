@@ -1,21 +1,23 @@
 // The server's part: the agents installed on its computer, told to people signed in; those running, told to owners; and
 // Rex's terminals, where the agents run, with the socket a page shows one through.
 
-import { allow, constant, defineFacet, deny, reportError, untilAborted } from "@earendil-works/pi-roam/v1";
+import { stat } from "node:fs/promises";
+import { allow, constant, defineFacet, deny, reportError, type SessionId, untilAborted } from "@earendil-works/pi-roam/v1";
 import { admitOwner, hashToken, newToken, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { AGENTS } from "./agents.ts";
+import { AGENTS, freeName } from "./agents.ts";
 import { attachPath, serveAttach } from "./attach.ts";
 import { bridgeUrl, connected, serveBridge } from "./bridge.ts";
 import { dropFiles, SHIM, writeAgyHooks, writeConfig, writeHooks, writeKey } from "./bridge-files.ts";
-import { screens } from "./screens.ts";
 import { Installed, type RexRow, type RexTerminal, RexTerminals, RunningAgents, SessionAgents } from "./contract.ts";
-import { fromMain } from "./talk.ts";
+import { buildAgyRexCommand } from "./core/agy-args.ts";
+import { detect } from "./detect.ts";
 import { serveFont } from "./font.ts";
 import { endingsOf, installed } from "./installed.ts";
-import { detect } from "./detect.ts";
 import { RexLink } from "./rex-link.ts";
+import { screens } from "./screens.ts";
 import { serveStore } from "./store.ts";
+import { fromMain, subagentTask } from "./talk.ts";
 import { AgentWatch, serveWatch } from "./watch.ts";
 
 const NOT_PERSON = deny("agent launcher: people only");
@@ -23,6 +25,9 @@ const NOT_WORKER = deny("agent launcher: a session's agents only");
 const PERSON = allow({});
 /** How often the list of Rex's terminals is read while a page follows it. */
 const LIST_MS = 2000;
+/** How long `SessionAgents.start` waits for `agy` to leave the shell prompt before delivering the initial task. */
+const AGY_READY_MS = 25_000;
+const AGY_POLL_MS = 350;
 
 export default defineFacet((host) => {
 	const link = new RexLink();
@@ -31,6 +36,66 @@ export default defineFacet((host) => {
 	serveAttach(host, link);
 	serveFont(host);
 	serveBridge(host);
+
+	/** Opens a Rex terminal wired to the Pi bridge, recording its clean base launch command for Rex-restart resume. */
+	async function openTerminal(
+		{ session, name, folder, command, subagent }: { session: SessionId; name: string; folder: string; command: string; subagent: boolean },
+		watch: {
+			launched: (args: { session: SessionId; terminal: RexTerminal; shell: boolean; name: string }, ctx: Parameters<typeof untilAborted>[0]) => Promise<unknown>;
+			key: (args: { terminal: RexTerminal; hash: string }, ctx: Parameters<typeof untilAborted>[0]) => Promise<unknown>;
+			line: (args: { terminal: RexTerminal; line: string }, ctx: Parameters<typeof untilAborted>[0]) => Promise<unknown>;
+			registerSubagent: (args: { terminal: RexTerminal; name: string }, ctx: Parameters<typeof untilAborted>[0]) => Promise<unknown>;
+		},
+		runtime: { readonly value: ServerRuntime },
+		ctx: Parameters<typeof untilAborted>[0],
+	): Promise<RexTerminal> {
+		const url = bridgeUrl(runtime.value.listening());
+		const shell = command === "";
+		const line = async (opened: string) => {
+			const terminal = opened as RexTerminal;
+			await watch.launched({ session, terminal, shell, name }, ctx);
+			if (url === undefined || shell) return command;
+			try {
+				const token = newToken();
+				await writeKey(terminal, url, token);
+				await watch.key({ terminal, hash: hashToken(token) }, ctx);
+				const shim = { command: process.execPath, args: [SHIM, terminal] };
+				const typed = await connected(command, shim, {
+					config: (agent, config) => writeConfig(terminal, agent, config),
+					hooks: (agent, events, form) => writeHooks(terminal, agent, events, { direct: form === "direct", shared: form === "shared" }),
+					agyHooks: () => writeAgyHooks(terminal),
+				});
+				if (subagent) await watch.registerSubagent({ terminal, name }, ctx);
+				// Clean base command only (never includes initial task) so resumeLineOf never replays tasks on Rex restart.
+				await watch.line({ terminal, line: typed }, ctx);
+				return typed;
+			} catch (error) {
+				reportError("agent launcher: an agent is not connected to the bridge", error);
+				await dropFiles(terminal).catch(() => undefined);
+				await screens.drop(terminal).catch(() => undefined);
+				return command;
+			}
+		};
+		return (await link.open(name, folder, line, (error) =>
+			reportError("agent launcher: an agent's command was not typed", error),
+		)) as RexTerminal;
+	}
+
+	/** Waits until `agy` leaves the initial shell prompt, then sends `task` via Rex paste (safe for 8000-char/quoted text). */
+	async function sendTaskWhenReady(terminal: RexTerminal, task: string): Promise<void> {
+		const deadline = Date.now() + AGY_READY_MS;
+		while (Date.now() < deadline) {
+			await new Promise((resolve) => setTimeout(resolve, AGY_POLL_MS));
+			const row = await link.find(terminal).catch(() => undefined);
+			if (row === undefined) return;
+			const screen = await link.screen(row).catch(() => undefined);
+			if (screen === undefined) continue;
+			const found = detect(screen.title, screen.lines);
+			if (found !== "shell") break;
+		}
+		await link.send(terminal, subagentTask(task));
+	}
+
 	host.serve(
 		RunningAgents,
 		(_params, _principal, _admitted, self) => {
@@ -74,39 +139,7 @@ export default defineFacet((host) => {
 				terminals: self.derive([rows], ([now]) => now),
 				problem: self.derive([problem], ([now]) => now),
 				open: async ({ session, name, folder, command }, ctx) => {
-					const url = bridgeUrl(runtime.value.listening());
-					const shell = command === "";
-					// Made once Rex made the terminal, before anything is typed: the terminal followed under its session and
-					// name, and an agent's key, so its first call to the bridge finds them.
-					const line = async (opened: string) => {
-						const terminal = opened as RexTerminal;
-						await watch.launched({ session, terminal, shell, name }, ctx);
-						if (url === undefined || shell) return command;
-						try {
-							const token = newToken();
-							await writeKey(terminal, url, token);
-							await watch.key({ terminal, hash: hashToken(token) }, ctx);
-							const shim = { command: process.execPath, args: [SHIM, terminal] };
-							const typed = await connected(command, shim, {
-								config: (agent, config) => writeConfig(terminal, agent, config),
-								hooks: (agent, events, form) => writeHooks(terminal, agent, events, { direct: form === "direct", shared: form === "shared" }),
-								agyHooks: () => writeAgyHooks(terminal),
-							});
-							// Kept to bring it back in its conversation after Rex restarts (resume.ts).
-							await watch.line({ terminal, line: typed }, ctx);
-							return typed;
-						} catch (error) {
-							// The agent starts all the same, only not connected to Pi.
-							reportError("agent launcher: an agent is not connected to the bridge", error);
-							await dropFiles(terminal).catch(() => undefined);
-							await screens.drop(terminal).catch(() => undefined);
-							return command;
-						}
-					};
-					const terminal = await link.open(name, folder, line, (error) =>
-						reportError("agent launcher: an agent's command was not typed", error),
-					);
-					// Told at once: a tab that waited for the next read could take its terminal for gone.
+					const terminal = await openTerminal({ session, name, folder, command, subagent: false }, watch, runtime, ctx);
 					await read();
 					return { terminal };
 				},
@@ -129,22 +162,60 @@ export default defineFacet((host) => {
 		SessionAgents,
 		(_params, _principal, { session }, self) => {
 			const watch = self.get(AgentWatch, {});
+			const runtime = self.registry(ServerRuntime);
 			const ofSession = async (ctx: Parameters<typeof watch.of>[1]) => (await watch.of({ session }, ctx)).agents;
 			return {
 				list: async (_args, ctx) => ({
 					agents: (await ofSession(ctx)).map(({ name, state, shell }) => ({ name, state, shell })),
 				}),
+				start: async ({ name: requestedName, folder, model, thinking, task }, ctx) => {
+					const targetFolder = folder?.trim() ?? "";
+					if (targetFolder === "") {
+						return { started: false, name: "", terminal: "", why: "No folder was provided and this session has no working folder." };
+					}
+					const info = await stat(targetFolder).catch(() => undefined);
+					if (info?.isDirectory() !== true) {
+						return { started: false, name: "", terminal: "", why: `Folder does not exist: ${targetFolder}` };
+					}
+					const taken = (await ofSession(ctx)).map((each) => each.name);
+					const baseName = requestedName?.trim() || "Antigravity";
+					const name = freeName(baseName, taken);
+					let command: string;
+					try {
+						command = buildAgyRexCommand({ model, thinking });
+					} catch (error) {
+						return { started: false, name: "", terminal: "", why: String((error as Error).message) };
+					}
+					try {
+						const terminal = await openTerminal({ session, name, folder: targetFolder, command, subagent: true }, watch, runtime, ctx);
+						void sendTaskWhenReady(terminal, task).catch((error: unknown) =>
+							reportError("agent launcher: subagent initial task could not be sent", error),
+						);
+						return { started: true, name, terminal, why: "" };
+					} catch (error) {
+						return { started: false, name: "", terminal: "", why: String((error as Error)?.message ?? error) };
+					}
+				},
 				send: async ({ to, text }, ctx) => {
 					const agent = (await ofSession(ctx)).find((each) => each.name === to);
 					if (agent === undefined) return { sent: false, why: `No agent named ${to} runs in this session.` };
 					// A shell would run the message as a command: a plain one, or one an agent left (or never came up in).
 					if (agent.shell) return { sent: false, why: `${to} is a plain shell, not an agent.` };
+					const gate = await watch.beginSubagentFollowUp({ terminal: agent.terminal }, ctx);
+					if (!gate.ok) return { sent: false, why: gate.why };
 					const row = await link.find(agent.terminal);
 					const screen = row === undefined ? undefined : await link.screen(row);
 					if (screen === undefined || detect(screen.title, screen.lines) === "shell")
 						return { sent: false, why: `${to} is not running: its terminal is at the shell's prompt.` };
-					await link.send(agent.terminal, fromMain(text));
+					await link.send(agent.terminal, gate.subagent ? subagentTask(text) : fromMain(text));
 					return { sent: true, why: "" };
+				},
+				stop: async ({ name }, ctx) => {
+					const agent = (await ofSession(ctx)).find((each) => each.name === name);
+					if (agent === undefined) return { stopped: false, why: `No agent named ${name} runs in this session.` };
+					await watch.stopSubagent({ terminal: agent.terminal }, ctx);
+					await link.close(agent.terminal);
+					return { stopped: true, why: "" };
 				},
 			};
 		},

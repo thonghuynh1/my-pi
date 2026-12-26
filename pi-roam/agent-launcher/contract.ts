@@ -8,6 +8,7 @@ import {
 	method,
 	obj,
 	oneOf,
+	opt,
 	Server,
 	SessionId,
 	type Static,
@@ -96,14 +97,27 @@ export const SessionAgent = obj({ name: str(), state: oneOf("working", "needs", 
 
 /** A session's agents in Rex terminals, for that session's own agents (its worker, admitted with its session). */
 export const SessionAgents = agentLauncherPlugin.remote("session-agents", {
-	version: 1,
+	version: 2,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({ session: SessionId }),
 	state: {},
 	methods: {
 		list: method(obj({}), obj({ agents: arr(SessionAgent) })),
+		/** Starts an Antigravity subagent in a Rex terminal of this session and delivers its initial task once up. */
+		start: method(
+			obj({
+				name: opt(str({ min: 1, max: 60 })),
+				folder: opt(str({ max: 4096 })),
+				model: opt(str({ min: 1, max: 300 })),
+				thinking: opt(str({ max: 20 })),
+				task: str({ min: 1, max: 8000 }),
+			}),
+			obj({ started: bool(), name: str(), terminal: str(), why: str() }),
+		),
 		/** Types `text` into the terminal of the session's agent named `to`; `why` it was not, if not. */
 		send: method(obj({ to: str({ min: 1, max: 60 }), text: str({ min: 1, max: 8000 }) }), obj({ sent: bool(), why: str() })),
+		/** Stops the session's agent named `name`, closing its Rex terminal and dropping any pending reply. */
+		stop: method(obj({ name: str({ min: 1, max: 60 }) }), obj({ stopped: bool(), why: str() })),
 	},
 });

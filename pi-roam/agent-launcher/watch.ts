@@ -1,7 +1,9 @@
 // The watch over the agents, on the server for its life, so work that ends while no page is open is still told. Every
-// second and a half it reads the screens of the agents' Rex terminals; a terminal Rex no longer has is forgotten. It also
-// holds the plugin's link to Rex, ending it with the plugin.
+// second and a half it reconciles undelivered subagent `reply.json` files off disk (independent of Rex availability)
+// and reads the screens of the agents' Rex terminals; a terminal Rex no longer has is forgotten. It also holds the
+// plugin's link to Rex, ending it with the plugin.
 
+import { randomUUID } from "node:crypto";
 import {
 	arr,
 	bool,
@@ -19,22 +21,25 @@ import {
 	str,
 	untilAborted,
 } from "@earendil-works/pi-roam/v1";
-import { matchesHash } from "@earendil-works/pi-roam/v1/server";
+import { matchesHash, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { dropFiles, hooksFolderOf, pruneFiles } from "./bridge-files.ts";
-import { isConversationId, Resumes, resumeLine, resumeLineOf } from "./resume.ts";
-import { screens } from "./screens.ts";
 import { Launched, RexTerminal, RunningAgent } from "./contract.ts";
+import { RexSubagentCoordinator, type SubagentEntry } from "./core/subagent-lifecycle.ts";
 import { detect } from "./detect.ts";
 import { agentLauncherPlugin } from "./plugin.ts";
+import { isConversationId, Resumes, resumeLine, resumeLineOf } from "./resume.ts";
 import type { RexLink } from "./rex-link.ts";
+import { screens } from "./screens.ts";
 import { LaunchedStore } from "./store.ts";
+import { toMain } from "./talk.ts";
 import { type AgentState, Track } from "./track.ts";
 
 const LOOK_MS = 1500;
 
 /** The watch as `RunningAgents` reads it. */
 export const AgentWatch = agentLauncherPlugin.local("watch", {
-	version: 5,
+	version: 6,
 	params: {},
 	members: {
 		agents: arr(RunningAgent),
@@ -51,6 +56,14 @@ export const AgentWatch = agentLauncherPlugin.local("watch", {
 		/** The agents running in `session`. */
 		of: method(obj({ session: str() }), obj({ agents: arr(RunningAgent) })),
 		launched: method(Launched),
+		/** Registers `terminal` as a rex_agents__start subagent with persisted name & turn counter. */
+		registerSubagent: method(obj({ terminal: RexTerminal, name: str() })),
+		/** Records `pi_tell_main` delivery for a subagent terminal; returns whether main should be notified (INV-003). */
+		markSubagentDelivered: method(obj({ terminal: RexTerminal }), obj({ deliver: bool() })),
+		/** Checks whether a follow-up send is allowed and advances turn counter when allowed (INV-004 + F-009). */
+		beginSubagentFollowUp: method(obj({ terminal: RexTerminal }), obj({ ok: bool(), why: str(), subagent: bool() })),
+		/** Marks a subagent terminal stopped and clears pending reply files (INV-005). */
+		stopSubagent: method(obj({ terminal: RexTerminal })),
 		/** The command line `terminal`'s agent was started with, as typed (resume.ts). */
 		line: method(obj({ terminal: RexTerminal, line: str() })),
 		seen: method(obj({ terminal: RexTerminal })),
@@ -74,14 +87,63 @@ type Watched = {
 export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): void {
 	host.serve(AgentWatch, (_params, self) => {
 		const store = self.get(LaunchedStore, {});
+		const runtime = self.registry(ServerRuntime);
 		const agents = self.writable<RunningAgent[]>([]);
 		const watched = new Map<RexTerminal, Watched>();
+		const coordinator = new RexSubagentCoordinator();
 		/** The bridge key's hash of each terminal that has one. */
 		const keys = new Map<RexTerminal, string>();
 		/** Each agy's conversation (resume.ts), and the terminals waiting to be resumed since Rex restarted. */
 		const conversations = new Map<RexTerminal, string>();
 		/** Each agent's command line as typed. */
 		const lines = new Map<RexTerminal, string>();
+		const persistSubagent = async (entry: SubagentEntry, ctx: Context) => {
+			await store.subagent(
+				{
+					terminal: entry.terminal as RexTerminal,
+					name: entry.name,
+					turn: entry.turn,
+					deliveredTurn: entry.deliveredTurn,
+					stopped: entry.stopped,
+				},
+				ctx,
+			);
+		};
+		const deliverReply = async (session: SessionId, name: string, text: string, ctx: Context) => {
+			const message = text.trim() || "(Antigravity finished with no text output.)";
+			await runtime.value.host.root(
+				async (root) =>
+					(await root.get(SessionControl, { session })).send(
+						{
+							text: toMain(name, message),
+							author: { kind: "plugin", plugin: agentLauncherPlugin.name, name },
+							requestId: randomUUID(),
+						},
+						root,
+					),
+				ctx,
+			);
+		};
+		/** PRG-001: reconcile any undelivered `reply.json` off disk independent of Rex availability. */
+		const reconcilePendingReplies = async (ctx: Context) => {
+			for (const entry of coordinator.all()) {
+				const terminal = entry.terminal as RexTerminal;
+				const agent = watched.get(terminal);
+				if (agent === undefined) continue;
+				try {
+					const result = await coordinator.reconcile(terminal, async (name, record) => {
+						if (record.conversationId && isConversationId(record.conversationId) && conversations.get(terminal) !== record.conversationId) {
+							conversations.set(terminal, record.conversationId);
+							await store.conversation({ terminal, conversation: record.conversationId }, ctx);
+						}
+						await deliverReply(agent.session, name, record.text, ctx);
+					});
+					if (result.delivered) await persistSubagent(entry, ctx);
+				} catch (error) {
+					reportError("agent launcher: a subagent reply could not be delivered yet", error);
+				}
+			}
+		};
 		/** The line that brings `terminal`'s agent back in its conversation; an Antigravity started before lines were kept
 		 * gets the one its hooks folder makes. */
 		const lineOf = (terminal: RexTerminal): string | undefined => {
@@ -118,12 +180,15 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			keys.delete(terminal);
 			conversations.delete(terminal);
 			lines.delete(terminal);
+			coordinator.forget(terminal);
 			resumes.forget(terminal);
 			await store.forget({ terminal }, ctx);
 			await dropFiles(terminal);
 			await screens.drop(terminal).catch(() => undefined);
 		};
 		const look = async (ctx: Context) => {
+			// PRG-001: deliver captured replies off disk BEFORE checking Rex, so a Rex outage never strands a finished reply.
+			await reconcilePendingReplies(ctx);
 			if (watched.size === 0) return tell();
 			// Rex away: nothing is known, so nothing is forgotten.
 			const rows = await link.list().catch(() => undefined);
@@ -186,6 +251,19 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			for (const { terminal, conversation } of (await store.conversations.all.page({}, 500, ctx)).items)
 				conversations.set(terminal, conversation);
 			for (const { terminal, line } of (await store.lines.all.page({}, 500, ctx)).items) lines.set(terminal, line);
+			const subagentRows = new Map<RexTerminal, { name: string; turn: number; deliveredTurn: number; stopped: boolean }>();
+			for (const row of (await store.subagents.all.page({}, 500, ctx)).items) {
+				subagentRows.set(row.terminal, row);
+				coordinator.register({
+					terminal: row.terminal,
+					name: row.name,
+					hooksDir: hooksFolderOf(row.terminal),
+					turn: row.turn,
+					deliveredTurn: row.deliveredTurn,
+					stopped: row.stopped,
+					writeTurn: false,
+				});
+			}
 			rexStarted = (await store.facts.all.page({}, 50, ctx)).items.find(({ name }) => name === "rex-started")?.value ?? "";
 			await screens.prune().catch(() => undefined);
 			await pruneFiles(new Set(keys.keys())).catch((error: unknown) =>
@@ -193,7 +271,7 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			);
 			const shells = new Set((await store.shells.all.page({}, 500, ctx)).items.map(({ terminal }) => terminal));
 			for (const { session, terminal } of (await store.launched.all.page({}, 500, ctx)).items)
-				add(session, terminal, shells.has(terminal));
+				add(session, terminal, shells.has(terminal), subagentRows.get(terminal)?.name ?? "");
 			let looking = false;
 			const timer = setInterval(() => {
 				if (looking) return;
@@ -216,6 +294,44 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			launched: async ({ session, terminal, shell, name }, ctx) => {
 				await store.keep({ session, terminal, shell }, ctx);
 				add(session, terminal, shell, name);
+				return null;
+			},
+			registerSubagent: async ({ terminal, name }, ctx) => {
+				const entry = coordinator.register({ terminal, name, hooksDir: hooksFolderOf(terminal), turn: 1, deliveredTurn: 0 });
+				const agent = watched.get(terminal);
+				if (agent !== undefined) {
+					agent.name = name;
+					agent.track.told("working");
+					agent.since = epochNow();
+					tell();
+				}
+				await persistSubagent(entry, ctx);
+				return null;
+			},
+			markSubagentDelivered: async ({ terminal }, ctx) => {
+				const deliver = coordinator.onEarlyTellMain(terminal);
+				const entry = coordinator.get(terminal);
+				if (entry !== undefined && deliver) await persistSubagent(entry, ctx);
+				return { deliver };
+			},
+			beginSubagentFollowUp: async ({ terminal }, ctx) => {
+				if (!coordinator.has(terminal)) return { ok: true, why: "", subagent: false };
+				const agent = watched.get(terminal);
+				const state = agent?.track.state ?? "idle";
+				const result = coordinator.beginFollowUp(terminal, state);
+				if (!result.ok) return { ok: false, why: result.why, subagent: true };
+				const entry = coordinator.get(terminal);
+				if (entry !== undefined) await persistSubagent(entry, ctx);
+				if (agent !== undefined) {
+					agent.track.told("working");
+					agent.since = epochNow();
+					tell();
+				}
+				return { ok: true, why: "", subagent: true };
+			},
+			stopSubagent: async ({ terminal }, ctx) => {
+				const entry = coordinator.stop(terminal);
+				if (entry !== undefined) await persistSubagent(entry, ctx);
 				return null;
 			},
 			line: async ({ terminal, line }, ctx) => {
@@ -242,7 +358,7 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 						: [],
 				),
 			}),
-			told: async ({ token, state }) => {
+			told: async ({ token, state }, ctx) => {
 				const terminal = holder(token);
 				if (terminal === undefined) return { held: false };
 				const agent = watched.get(terminal);
@@ -253,6 +369,9 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 				if (state !== before) {
 					agent.since = epochNow();
 					tell();
+				}
+				if (state === "done" && coordinator.has(terminal)) {
+					await reconcilePendingReplies(ctx);
 				}
 				return { held: true };
 			},

@@ -1,8 +1,9 @@
-// The row in Settings, This Pi: the default subagent model, picked from the models new sessions here are offered.
+// The row in Settings, This Pi: the default subagent model, picked from the models new sessions here are offered,
+// plus individual Antigravity (`agy`) models routed through Rex.
 
 import { PI_WORKSPACE, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { ModelProvider } from "@earendil-works/pi-roam/v1/providers";
+import { ModelProvider, type ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import {
 	ErrorLine,
 	RowNote,
@@ -16,13 +17,27 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { useMemo } from "react";
-import { nameOf, type Provider, providerOf, thinkingOf } from "./choose.ts";
+import { ANTIGRAVITY_THING, nameOf, type Provider, providerOf, thinkingOf } from "./choose.ts";
 import { type Named, SubagentDefault } from "./contract.ts";
+import { ANTIGRAVITY_MODELS } from "./core/antigravity.ts";
 import { messages } from "./messages.ts";
 
 const INFO = ["info"] as const;
 const READ = ["named"] as const;
 const PARAMS = {};
+
+const ANTIGRAVITY_ROW: ProviderRows = {
+	provider: ANTIGRAVITY_THING as ProviderRows["provider"],
+	name: "Antigravity (Rex)",
+	providerName: "Antigravity",
+	models: ANTIGRAVITY_MODELS.map((spec) => ({
+		model: spec.id as ProviderRows["models"][number]["model"],
+		name: spec.name,
+		reasoning: spec.reasoning,
+		contextWindow: 1_048_576,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	})),
+};
 
 export function SettingRow() {
 	const pi = useWorkspace(PI_WORKSPACE, INFO);
@@ -50,7 +65,7 @@ function Row({ pi }: { readonly pi: WorkspaceId }) {
 			offered.kind !== "ready" || providers === undefined
 				? undefined
 				: // One the setting can't name would be saved as another.
-					offered.rows.filter(({ provider }) => nameOf(provider, providers) !== undefined),
+					[...offered.rows.filter(({ provider }) => nameOf(provider, providers) !== undefined), ANTIGRAVITY_ROW],
 		[offered, providers],
 	);
 	if (hold.kind === "failed") return <ErrorLine text={hold.error} />;

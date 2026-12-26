@@ -56,6 +56,7 @@ export interface SubagentReport {
 	incomplete?: boolean;
 	termination?: PacketTermination;
 	transcript?: string;
+	agyConversationId?: string;
 	context?: ChildContext;
 }
 
@@ -89,6 +90,7 @@ export interface BackgroundJob {
 	/** Saved launch configuration and audit transcript for explicit recovery. */
 	resumeParams?: unknown;
 	sessionFilePath?: string;
+	agyConversationId?: string;
 	resumedFrom?: string;
 	usage?: { costUsd: number; totalTokens: number; inputTokens: number; outputTokens: number; cacheTokens: number };
 }
@@ -113,6 +115,7 @@ export interface CompleteJobInput {
 	usage?: BackgroundJob["usage"];
 	context?: ChildContext;
 	sessionFilePath?: string;
+	agyConversationId?: string;
 	status: "completed" | "error";
 	output: string;
 	error?: string;
@@ -131,7 +134,11 @@ export class BackgroundJobRegistry {
 	private readonly jobs = new Map<string, BackgroundJob>();
 	private readonly listeners = new Set<RegistryListener>();
 
-	constructor(private readonly persist?: (snapshot: RegistrySnapshot) => void) {}
+	private readonly persist?: (snapshot: RegistrySnapshot) => void;
+
+	constructor(persist?: (snapshot: RegistrySnapshot) => void) {
+		this.persist = persist;
+	}
 
 	snapshot(): RegistrySnapshot {
 		return { counter: this.counter, jobs: this.list().map(({ abort, ...job }) => job) };
@@ -263,6 +270,7 @@ export class BackgroundJobRegistry {
 			if (input.usage !== undefined) job.usage = input.usage;
 			if (input.context !== undefined) job.context = input.context;
 			if (input.sessionFilePath !== undefined) job.sessionFilePath = input.sessionFilePath;
+			if (input.agyConversationId !== undefined) job.agyConversationId = input.agyConversationId;
 		};
 		try { this.mutate(job, settle); }
 		catch (error) {

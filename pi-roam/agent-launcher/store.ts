@@ -5,6 +5,7 @@ import {
 	bool,
 	type FacetHost,
 	method,
+	num,
 	obj,
 	type PiRoamPrincipal,
 	queries,
@@ -16,7 +17,7 @@ import { RexTerminal } from "./contract.ts";
 import { agentLauncherPlugin } from "./plugin.ts";
 
 export const LaunchedStore = agentLauncherPlugin.local("store", {
-	version: 4,
+	version: 5,
 	params: {},
 	members: {
 		launched: queries(obj({ session: SessionId, terminal: RexTerminal }), { all: obj({}) }),
@@ -28,10 +29,16 @@ export const LaunchedStore = agentLauncherPlugin.local("store", {
 		/** Each agy's conversation, as its hooks told it: what brings it back after Rex restarts (resume.ts). */
 		conversations: queries(obj({ terminal: RexTerminal, conversation: str() }), { all: obj({}) }),
 		conversation: method(obj({ terminal: RexTerminal, conversation: str() })),
-		/** Facts the watch keeps across restarts: `rex-started`, when the Rex server it saw last started. */
 		/** The command line each agent was started with, as typed: the start of its resume line. */
 		lines: queries(obj({ terminal: RexTerminal, line: str() }), { all: obj({}) }),
 		line: method(obj({ terminal: RexTerminal, line: str() })),
+		/** Subagents spawned via rex_agents__start: keeps name & monotonic turn delivery state across Pi restarts. */
+		subagents: queries(
+			obj({ terminal: RexTerminal, name: str(), turn: num(), deliveredTurn: num(), stopped: bool() }),
+			{ all: obj({}) },
+		),
+		subagent: method(obj({ terminal: RexTerminal, name: str(), turn: num(), deliveredTurn: num(), stopped: bool() })),
+		/** Facts the watch keeps across restarts: `rex-started`, when the Rex server it saw last started. */
 		facts: queries(obj({ name: str(), value: str() }), { all: obj({}) }),
 		fact: method(obj({ name: str(), value: str() })),
 		keep: method(obj({ session: SessionId, terminal: RexTerminal, shell: bool() })),
@@ -72,6 +79,18 @@ const Lines = agentLauncherPlugin.table("lines", {
 	key: ["terminal"],
 });
 
+const Subagents = agentLauncherPlugin.table("subagents", {
+	version: 1,
+	columns: {
+		terminal: str<RexTerminal>(),
+		name: str(),
+		turn: num(),
+		deliveredTurn: num(),
+		stopped: bool(),
+	},
+	key: ["terminal"],
+});
+
 const Facts = agentLauncherPlugin.table("facts", {
 	version: 1,
 	columns: { name: str(), value: str() },
@@ -87,6 +106,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const conversations = self.table(Conversations);
 		const facts = self.table(Facts);
 		const lines = self.table(Lines);
+		const subagents = self.table(Subagents);
 		return {
 			lines: self.queries(
 				lines,
@@ -96,6 +116,19 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			line: (row, ctx) =>
 				self.tx(async (tx) => {
 					tx.put(lines, row);
+					return null;
+				}, ctx),
+			subagents: self.queries(
+				subagents,
+				{
+					map: ({ terminal, name, turn, deliveredTurn, stopped }) => ({ terminal, name, turn, deliveredTurn, stopped }),
+					reads: ["terminal", "name", "turn", "deliveredTurn", "stopped"],
+				},
+				{ all: (_args: Record<never, never>) => query(Subagents) },
+			),
+			subagent: (row, ctx) =>
+				self.tx(async (tx) => {
+					tx.put(subagents, row);
 					return null;
 				}, ctx),
 			conversations: self.queries(
@@ -133,15 +166,16 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				{ map: ({ terminal, hash }) => ({ terminal, hash }), reads: ["terminal", "hash"] },
 				{ all: (_args: Record<never, never>) => query(Keys) },
 			),
-			key: (row, ctx) =>
+			key: ({ terminal, hash }, ctx) =>
 				self.tx(async (tx) => {
-					tx.put(keys, row);
+					tx.put(keys, { terminal, hash });
 					return null;
 				}, ctx),
-			keep: (row, ctx) =>
+			keep: ({ session, terminal, shell }, ctx) =>
 				self.tx(async (tx) => {
-					tx.put(kept, { session: row.session, terminal: row.terminal });
-					if (row.shell) tx.put(shells, { terminal: row.terminal });
+					tx.put(kept, { terminal, session });
+					if (shell) tx.put(shells, { terminal });
+					else tx.delete(shells, { terminal });
 					return null;
 				}, ctx),
 			forget: ({ terminal }, ctx) =>
@@ -151,6 +185,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.delete(keys, { terminal });
 					tx.delete(conversations, { terminal });
 					tx.delete(lines, { terminal });
+					tx.delete(subagents, { terminal });
 					return null;
 				}, ctx),
 		};

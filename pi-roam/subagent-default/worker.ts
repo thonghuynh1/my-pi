@@ -1,5 +1,5 @@
 // The plugin on a session's worker: a spawn that names no model gets the default, and the main agent knows what to do
-// when that model is at its limit. The subagents themselves are Pi's.
+// when that model is at its limit or when the default provider is Antigravity (routed through `rex_agents__*`).
 
 import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
@@ -14,8 +14,9 @@ import {
 } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins, HeldThings, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { choiceOf, type Provider } from "./choose.ts";
+import { isAntigravityProvider } from "./core/antigravity.ts";
 import { formatModelRef, readSubagentDefault, subagentModelsFile } from "./core/model-ref.ts";
-import { limitRule } from "./core/rule.ts";
+import { antigravityRule, limitRule } from "./core/rule.ts";
 import { subagentDefaultPlugin } from "./plugin.ts";
 
 /** The built-in spawn's installed name. */
@@ -44,6 +45,14 @@ export function withDefault(
 	if (args.model !== undefined) return undefined;
 	const ref = readSubagentDefault(file);
 	if (ref === undefined) return undefined;
+	if (isAntigravityProvider(ref.provider)) {
+		const thinkingPart = ref.thinking ? `, thinking: "${ref.thinking}"` : "";
+		return {
+			block:
+				`The default subagent model ${formatModelRef(ref)} runs in a Rex terminal via Antigravity, not through ${SPAWN}. ` +
+				`Call rex_agents__start({ task, model: "${ref.model}"${thinkingPart} }) instead, or pass model: null to run on your own model.`,
+		};
+	}
 	const model = choiceOf(ref, held);
 	if (model === undefined)
 		return {
@@ -82,9 +91,12 @@ export default defineFacet((host) => {
 					}),
 				],
 				sections: [
-					section("subagent_default", ({ conversationId }) =>
-						isMain(conversationId) && readSubagentDefault(subagentModelsFile()) !== undefined ? RULE : undefined,
-					),
+					section("subagent_default", ({ conversationId }) => {
+						if (!isMain(conversationId)) return undefined;
+						const ref = readSubagentDefault(subagentModelsFile());
+						if (ref === undefined) return undefined;
+						return isAntigravityProvider(ref.provider) ? antigravityRule(ref) : RULE;
+					}),
 				],
 			}),
 		]);

@@ -164,8 +164,10 @@ export function serveBridge(host: FacetHost<PiRoamPrincipal>): void {
 							conversation: async (id) => (await watch.conversation({ token, id }, ctx)).held,
 							tellMain: async (text) => {
 								// The session and name are the key's, never the request's.
-								const { session, name } = await watch.whose({ token }, ctx);
-								if (session === "") return false;
+								const { terminal, session, name } = await watch.whose({ token }, ctx);
+								if (session === "" || terminal === "") return false;
+								const { deliver } = await watch.markSubagentDelivered({ terminal: terminal as never }, ctx);
+								if (!deliver) return true;
 								await runtime.value.host.root(
 									async (root) =>
 										(await root.get(SessionControl, { session: session as SessionId })).send(

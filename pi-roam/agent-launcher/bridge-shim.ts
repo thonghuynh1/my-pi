@@ -5,7 +5,7 @@
 export const SHIM_SOURCE = `// pi-bridge: Pi Roam's agent bridge over stdio. Written by the agent-launcher plugin; edits are overwritten.
 // Also, as "pi-bridge.mjs hook <event> <block> [agent]", an agent's hook: its turn starting, settling or waiting on a person
 // told to Pi (agy, Claude Code and Codex run it as their hooks; Pi CLI's extension runs it on its events).
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -24,6 +24,70 @@ const keyOf = () => {
 		return JSON.parse(readFileSync(file, "utf8"));
 	} catch {
 		return undefined;
+	}
+};
+const readTextOrNull = (p) => {
+	try {
+		return readFileSync(p, "utf8");
+	} catch {
+		return null;
+	}
+};
+const atomicWriteJson = (target, data) => {
+	const tmp = target + "." + process.pid + "." + Date.now() + ".tmp";
+	writeFileSync(tmp, JSON.stringify(data), "utf8");
+	renameSync(tmp, target);
+};
+const parseAgyStop = (payload) => {
+	const error = typeof payload.error === "string" ? payload.error.trim() : "";
+	const raw = typeof payload.transcriptPath === "string" ? readTextOrNull(payload.transcriptPath) : null;
+	const steps = [];
+	if (raw !== null) {
+		for (const line of raw.split(/\\r?\\n/u)) {
+			try {
+				const v = JSON.parse(line.replace(/^\\uFEFF/, ""));
+				if (v && typeof v === "object" && typeof v.step_index === "number" && typeof v.type === "string") {
+					steps.push({ index: v.step_index, type: v.type, content: typeof v.content === "string" ? v.content : "" });
+				}
+			} catch {}
+		}
+	}
+	const bgStart = /Tool is running as a background task with task id: (\\S+)(?:[\\s\\S]*?Task logs are available at: (file:\\/\\/\\S+))?/gu;
+	const bgEnd = /Task id "([^"]+)" finished/gu;
+	const timerDone = /^\\[[^\\]]*\\] Timer (?:fired|cancelled)/mu;
+	const running = new Map();
+	for (const step of steps) {
+		for (const m of step.content.matchAll(bgStart)) if (m[1]) running.set(m[1], m[2]);
+		for (const m of step.content.matchAll(bgEnd)) if (m[1]) running.delete(m[1]);
+	}
+	const skipBg = error === "" && [...running.values()].some((log) => {
+		if (!log) return true;
+		try {
+			const pathname = decodeURIComponent(new URL(log).pathname);
+			const fp = /^\\/[A-Za-z]:/u.test(pathname) ? pathname.slice(1) : pathname;
+			return !timerDone.test(readTextOrNull(fp) ?? "");
+		} catch {
+			return true;
+		}
+	});
+	if (skipBg) return { skipBg: true, reply: "", error: "" };
+	let reply = "";
+	for (let i = steps.length - 1; i >= 0; i -= 1) {
+		const step = steps[i];
+		if (step.type === "USER_INPUT") break;
+		if (step.type === "PLANNER_RESPONSE" && step.content.trim() !== "") {
+			reply = step.content;
+			break;
+		}
+	}
+	return { skipBg: false, reply, error };
+};
+const readTurn = (folder) => {
+	try {
+		const parsed = JSON.parse(readFileSync(join(folder, "turn.json"), "utf8"));
+		return typeof parsed.turn === "number" && Number.isInteger(parsed.turn) && parsed.turn >= 1 ? parsed.turn : 1;
+	} catch {
+		return 1;
 	}
 };
 // Only a Pi on this computer gets a key.
@@ -60,13 +124,34 @@ async function hook(event, agent) {
 	try {
 		payload = JSON.parse(input) ?? {};
 	} catch {}
+	const folder = join(root, "hooks", id);
 	const asks = /permission_prompt|elicitation_dialog/.test(String(payload.notification_type ?? ""));
-	const state = event === "Notification" ? (asks ? "needs_you" : undefined) : states[event];
+	let state = event === "Notification" ? (asks ? "needs_you" : undefined) : states[event];
+	const said = typeof payload.conversationId === "string" ? payload.conversationId : payload.session_id;
+	if (agent === "agy" && event === "Stop") {
+		const extracted = parseAgyStop(payload);
+		if (extracted.skipBg) {
+			// INV-002 + INV-004: premature Stop while background command runs must not flip state to done or write reply.json.
+			state = undefined;
+		} else if (existsSync(join(folder, "turn.json"))) {
+			try {
+				mkdirSync(folder, { recursive: true });
+				const turn = readTurn(folder);
+				const text = extracted.reply || (extracted.error ? "Antigravity error: " + extracted.error : "");
+				atomicWriteJson(join(folder, "reply.json"), {
+					turn,
+					...(typeof said === "string" && said !== "" ? { conversationId: said } : {}),
+					text,
+					...(extracted.error ? { error: extracted.error } : {}),
+					delivered: false,
+				});
+			} catch {}
+		}
+	}
 	let told = false;
 	const key = keyOf();
 	if (key !== undefined && local(key.url) && state !== undefined) {
 		// agy (conversationId) and Codex (session_id) tell their conversation too: what brings each terminal back with its own after Rex restarts.
-		const said = typeof payload.conversationId === "string" ? payload.conversationId : payload.session_id;
 		const conversation = typeof said === "string" ? { conversation: said } : {};
 		const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "pi_status", arguments: { state, ...conversation } } };
 		try {
@@ -74,7 +159,6 @@ async function hook(event, agent) {
 		} catch {}
 	}
 	try {
-		const folder = join(root, "hooks", id);
 		mkdirSync(folder, { recursive: true });
 		writeFileSync(join(folder, "last-hook.json"), JSON.stringify({ agent, event, state: state ?? null, told, at: Date.now() }));
 	} catch {}

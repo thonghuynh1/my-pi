@@ -1,4 +1,11 @@
 import { limitRule } from "../pi-roam/subagent-default/core/rule.ts";
+import { ANTIGRAVITY_MODELS, ANTIGRAVITY_PROVIDER } from "../pi-roam/subagent-default/core/antigravity.ts";
+import {
+	isAntigravityModelRef,
+	parseAntigravityModelRef,
+	runAgySubagent,
+	type AgySpawnFn,
+} from "./lib/subagent-agy-runner.ts";
 import { registerBackgroundCacheWarming, subagentExpectsContinuation } from "./lib/background-cache-warming.ts";
 import * as fs from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -106,6 +113,8 @@ export interface SubagentSdk {
 	createSession: typeof createAgentSessionFromServices;
 	/** Optional live view of each child; production mirrors children into herdr terminals. */
 	openMirror?: typeof openHerdrMirror;
+	/** Optional Antigravity CLI spawn port for deterministic tests. */
+	agySpawn?: AgySpawnFn;
 }
 const defaultSdk: SubagentSdk = { createServices: createAgentSessionServices, createSession: createAgentSessionFromServices, openMirror: openHerdrMirror };
 
@@ -819,6 +828,28 @@ export function writeCustomAgentModelChoices(agents: ReadonlyArray<EditableCusto
 	return writtenPaths.sort((left, right) => left.localeCompare(right));
 }
 
+export function buildAntigravityModelChoices(): { items: SelectItem[]; modelsById: Map<string, ActiveModel> } {
+	const items: SelectItem[] = [];
+	const modelsById = new Map<string, ActiveModel>();
+	for (const spec of ANTIGRAVITY_MODELS) {
+		const value = `${ANTIGRAVITY_PROVIDER}/${spec.id}`;
+		items.push({
+			value,
+			label: spec.id,
+			description: `Antigravity (agy CLI) · ${spec.name}`,
+		});
+		modelsById.set(value, {
+			provider: ANTIGRAVITY_PROVIDER,
+			id: spec.id,
+			name: spec.name,
+			reasoning: true,
+			contextWindow: 1_048_576,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		} as unknown as ActiveModel);
+	}
+	return { items, modelsById };
+}
+
 function buildModelSelectItems(models: ReadonlyArray<ActiveModel>, ctx: ExtensionContext): SelectItem[] {
 	const items: SelectItem[] = [
 		{
@@ -838,6 +869,7 @@ function buildModelSelectItems(models: ReadonlyArray<ActiveModel>, ctx: Extensio
 			description: `${providerLabel} · ${model.name}`,
 		});
 	}
+	items.push(...buildAntigravityModelChoices().items);
 	return items;
 }
 
@@ -845,16 +877,26 @@ class SubagentModelPicker extends Container {
 	private readonly searchInput = new Input();
 	private readonly listContainer = new Container();
 	private selectList: SelectList;
+	private readonly theme: Theme;
+	private readonly title: string;
+	private readonly items: SelectItem[];
+	private readonly onSelectValue: (value: string) => void;
+	private readonly onCancelValue: () => void;
 
 	constructor(
-		private readonly theme: Theme,
-		private readonly title: string,
-		private readonly items: SelectItem[],
-		private readonly onSelectValue: (value: string) => void,
-		private readonly onCancelValue: () => void,
+		theme: Theme,
+		title: string,
+		items: SelectItem[],
+		onSelectValue: (value: string) => void,
+		onCancelValue: () => void,
 		currentValue: string,
 	) {
 		super();
+		this.theme = theme;
+		this.title = title;
+		this.items = items;
+		this.onSelectValue = onSelectValue;
+		this.onCancelValue = onCancelValue;
 		this.addChild(new Text(centerText(theme.fg("accent", theme.bold(this.title)), 120), 0, 0));
 		this.addChild(new Spacer(1));
 		this.addChild(this.searchInput);
@@ -971,19 +1013,29 @@ class SubagentModelChoicePicker extends Container {
 
 class SubagentModelsEditor extends Container {
 	private readonly settingsList: SettingsList;
+	private readonly agents: EditableCustomAgent[];
+	private readonly onSaveValue: (agents: EditableCustomAgent[], typeDefault: EditableSubagentTypeDefault | undefined) => void;
+	private readonly matchesSave: (data: string) => boolean;
+	private readonly theme: Theme;
+	private typeDefault?: EditableSubagentTypeDefault;
 
 	constructor(
-		private readonly agents: EditableCustomAgent[],
+		agents: EditableCustomAgent[],
 		modelItems: SelectItem[],
 		modelsById: ReadonlyMap<string, ActiveModel>,
-		private readonly onSaveValue: (agents: EditableCustomAgent[], typeDefault: EditableSubagentTypeDefault | undefined) => void,
-		private readonly matchesSave: (data: string) => boolean,
+		onSaveValue: (agents: EditableCustomAgent[], typeDefault: EditableSubagentTypeDefault | undefined) => void,
+		matchesSave: (data: string) => boolean,
 		onCancelValue: () => void,
-		private readonly theme: Theme,
+		theme: Theme,
 		parentDone?: (result: { agents: EditableCustomAgent[]; typeDefault: EditableSubagentTypeDefault | undefined } | undefined) => void,
-		private typeDefault?: EditableSubagentTypeDefault,
+		typeDefault?: EditableSubagentTypeDefault,
 	) {
 		super();
+		this.agents = agents;
+		this.onSaveValue = onSaveValue;
+		this.matchesSave = matchesSave;
+		this.theme = theme;
+		this.typeDefault = typeDefault;
 		this.addChild(new Text(centerText(theme.fg("accent", theme.bold("Subagent models")), 120), 0, 0));
 		this.addChild(new Spacer(1));
 		const typeDefaultItem: SettingItem | undefined = typeDefault
@@ -1423,13 +1475,90 @@ async function runSubagent(
 	signal?: AbortSignal,
 	durableDirectory?: string,
 	checkpointControl?: { flush?: () => void },
-	control?: { config: ChildConfig; plan: ChildSessionPlan; resolvedModel: (model: string) => void; allowFallback: boolean },
+	control?: { config: ChildConfig; plan: ChildSessionPlan; resolvedModel: (model: string) => void; allowFallback: boolean; agyConversationId?: string },
 	sdk: SubagentSdk = defaultSdk,
 ): Promise<SubagentDetails> {
 	const packetSelection: PacketSelection = resolveEvidencePacket(params.evidencePacket);
 	params = normalizeTimeoutSeconds(params);
 	const cwd = path.resolve(ctx.cwd, normalizePathArgument(params.cwd ?? "."));
 	const config = control?.config ?? resolveRunConfig(params, cwd);
+	if (isAntigravityModelRef(config.model)) {
+		const parsed = parseAntigravityModelRef(config.model!);
+		const thinking = control?.config.thinkingLevel ?? parsed.thinking ?? pi.getThinkingLevel();
+		const fullModelRef = `${ANTIGRAVITY_PROVIDER}/${parsed.model}${thinking ? `:${thinking}` : ""}`;
+		const mirror = sdk.openMirror?.({ id: toolCallId, type: config.type, name: config.name, task: params.task, cwd });
+		const liveStatus: RunningSubagentStatus = {
+			id: toolCallId,
+			type: config.type,
+			name: config.name,
+			task: params.task,
+			cwd,
+			tools: config.tools,
+			model: fullModelRef,
+			thinkingLevel: thinking,
+			startedAt: Date.now(),
+			turns: 0,
+			toolCalls: [],
+			preview: "running agy...",
+			inputTokens: 0,
+			outputTokens: 0,
+			cacheTokens: 0,
+			totalTokens: 0,
+			cost: 0,
+			contextTokens: null,
+			contextWindow: 1_048_576,
+			contextPercent: null,
+			customAgentPath: config.filePath,
+			customAgentSource: config.source,
+		};
+		statusSink?.(liveStatus);
+		const agyPrompt = config.prompt ? `${config.prompt}\n\n${params.task}` : params.task;
+		const agySignal = signal ?? ctx.signal;
+		const res = await runAgySubagent({
+			model: parsed.model,
+			thinking,
+			cwd,
+			prompt: agyPrompt,
+			conversationId: control?.agyConversationId,
+			signal: agySignal,
+			timeoutSeconds: params.timeoutSeconds,
+			spawn: sdk.agySpawn,
+			onDelta: (delta) => {
+				mirror?.text(delta);
+				liveStatus.preview = oneLine(delta).slice(0, 120) || liveStatus.preview;
+				statusSink?.({ ...liveStatus });
+			},
+			onTool: (toolName) => {
+				mirror?.tool(toolName, {});
+				liveStatus.currentTool = toolName;
+				statusSink?.({ ...liveStatus });
+			},
+			onToolEnd: (toolName, isError) => {
+				mirror?.toolEnd(toolName, isError);
+				liveStatus.currentTool = undefined;
+				statusSink?.({ ...liveStatus });
+			},
+		});
+		statusSink?.(undefined);
+		const details: SubagentDetails = {
+			type: config.type,
+			name: config.name,
+			task: params.task,
+			cwd,
+			tools: config.tools,
+			model: fullModelRef,
+			status: res.status,
+			output: res.output,
+			error: res.error,
+			turns: res.turns,
+			toolCalls: res.toolCalls,
+			usage: res.usage,
+			agyConversationId: res.conversationId,
+			customAgentPath: config.filePath,
+			customAgentSource: config.source,
+		};
+		return mirror?.finish(details) ?? details;
+	}
 	const packet = packetSelection.mode === "packet" ? packetSelection.packet : undefined;
 	const inheritedModel = ctx.model;
 	const modelSelection = control
@@ -2179,7 +2308,7 @@ export default function (pi: ExtensionAPI, sdk: SubagentSdk = defaultSdk) {
 	function launchBackgroundSubagent(
 		params: SubagentParamsType, ctx: ExtensionContext, mode: SubagentMode, requestId: string,
 		signal?: AbortSignal, recovery?: BackgroundJob,
-		followup?: { previous: BackgroundJob; reuse: Extract<ChildReuse, { kind: "transcript" }>; plan: ChildSessionPlan },
+		followup?: { previous: BackgroundJob; reuse: Extract<ChildReuse, { kind: "transcript" }>; plan: ChildSessionPlan; agyConversationId?: string },
 	) {
 		initializeBackgroundStore(ctx);
 		lastUiCtx = ctx;
@@ -2194,12 +2323,26 @@ export default function (pi: ExtensionAPI, sdk: SubagentSdk = defaultSdk) {
 		if (!followup) {
 			const cwd = path.resolve(ctx.cwd, normalizePathArgument(params.cwd ?? "."));
 			const config = resolveRunConfig(params, cwd);
-			const modelPreference = splitModelThinking(config.model ?? "");
-			const selected = ctx.model ? selectSubagentModel(modelPreference.model, ctx.model, ctx.modelRegistry).model : undefined;
-			if (selected) reuse = {
-				kind: "transcript", config: { ...config, cwd, model: `${selected.provider}/${selected.id}`, thinkingLevel: resolveSubagentThinkingLevel(modelPreference.thinkingLevel, selected, pi.getThinkingLevel()) },
-				lineageId: randomUUID(), originalGoal: params.task, assignments: 1, generation: 1,
-			};
+			if (isAntigravityModelRef(config.model)) {
+				const parsed = parseAntigravityModelRef(config.model!);
+				const parsedLevel = THINKING_LEVEL_NAMES.find((l) => l === parsed.thinking);
+				const thinkingLevel = parsedLevel ?? pi.getThinkingLevel();
+				reuse = {
+					kind: "transcript",
+					config: { ...config, cwd, model: `${ANTIGRAVITY_PROVIDER}/${parsed.model}`, thinkingLevel },
+					lineageId: randomUUID(),
+					originalGoal: params.task,
+					assignments: 1,
+					generation: 1,
+				};
+			} else {
+				const modelPreference = splitModelThinking(config.model ?? "");
+				const selected = ctx.model ? selectSubagentModel(modelPreference.model, ctx.model, ctx.modelRegistry).model : undefined;
+				if (selected) reuse = {
+					kind: "transcript", config: { ...config, cwd, model: `${selected.provider}/${selected.id}`, thinkingLevel: resolveSubagentThinkingLevel(modelPreference.thinkingLevel, selected, pi.getThinkingLevel()) },
+					lineageId: randomUUID(), originalGoal: params.task, assignments: 1, generation: 1,
+				};
+			}
 		}
 		const executionConfig = reuse.kind === "transcript" ? reuse.config : undefined;
 		if (params.evidencePacket !== undefined) reuse = { kind: "unavailable", reason: "packet" };
@@ -2233,6 +2376,7 @@ export default function (pi: ExtensionAPI, sdk: SubagentSdk = defaultSdk) {
 		backgroundCheckpoints.set(job.id, () => checkpointControl.flush?.());
 		const control = executionConfig ? {
 			config: executionConfig, allowFallback: !followup, plan: followup?.plan ?? { kind: "fresh" as const, reset: "none" as const },
+			agyConversationId: followup?.agyConversationId,
 			resolvedModel(model: string) {
 				if (!isCurrent()) return;
 				executionConfig.model = model;
@@ -2245,7 +2389,9 @@ export default function (pi: ExtensionAPI, sdk: SubagentSdk = defaultSdk) {
 				registry.complete(job.id, {
 					status: result.status === "completed" ? "completed" : "error", output: result.output, error: result.error,
 					turns: result.turns, toolCount: result.toolCalls.length, endedAt: Date.now(),
-					report: result, usage: result.usage, context: result.context, sessionFilePath: result.transcript ?? job.sessionFilePath,
+					report: result, usage: result.usage, context: result.context,
+					sessionFilePath: result.transcript ?? job.sessionFilePath,
+					agyConversationId: result.agyConversationId ?? job.agyConversationId,
 				});
 				recordSubagentUsage(result);
 			}, (error: unknown) => {
@@ -2715,6 +2861,19 @@ Optional results will be delivered later. Continue independent work; do not poll
 			}
 			const previous = backgroundJobs.get(params.jobId);
 			if (!previous) throw new Error(`Unknown subagent job ${params.jobId}.`);
+			const isAgyFollowup = isReusableChild(previous.reuse) && isAntigravityModelRef(previous.reuse.config.model) && typeof previous.agyConversationId === "string" && previous.agyConversationId.length > 0;
+			if (isAgyFollowup) {
+				if (previous.status !== "completed") throw new Error("Only successful Antigravity children support follow-up.");
+				const reuse = previous.reuse as Extract<ChildReuse, { kind: "transcript" }>;
+				const latest = backgroundJobs.list().filter((job) => isReusableChild(job.reuse) && job.reuse.lineageId === reuse.lineageId).at(-1);
+				if (latest !== previous) throw new Error(`Use the latest lineage job ${latest?.id ?? "unknown"}, not an ancestor.`);
+				const nextReuse: Extract<ChildReuse, { kind: "transcript" }> = { ...reuse, config: { ...reuse.config, tools: [...reuse.config.tools] }, assignments: reuse.assignments + 1 };
+				return launchBackgroundSubagent(
+					{ type: reuse.config.type, customAgent: reuse.config.type === "custom" ? reuse.config.name : undefined, task: params.task, cwd: reuse.config.cwd, model: reuse.config.model, timeoutSeconds: params.timeoutSeconds },
+					ctx, mode, id, signal, undefined,
+					{ previous, reuse: nextReuse, plan: { kind: "fresh", reset: "none" }, agyConversationId: previous.agyConversationId },
+				);
+			}
 			if (previous.status !== "completed" || typeof previous.sessionFilePath !== "string" || !previous.sessionFilePath || !isReusableChild(previous.reuse)) throw new Error("Only successful normal children with a saved transcript and resolved configuration support follow-up. Failed, cancelled, interrupted, packet, and legacy jobs cannot be reused.");
 			const reuse = previous.reuse;
 			if (backgroundJobs.running().some((job) => isReusableChild(job.reuse) && job.reuse.lineageId === reuse.lineageId || sameTranscript(job.sessionFilePath, previous.sessionFilePath)) || [...childRuns.keys()].some((job) => job === previous || sameTranscript(job.sessionFilePath, previous.sessionFilePath) || (isReusableChild(job.reuse) && job.reuse.lineageId === reuse.lineageId))) throw new Error("This transcript lineage is already in use. Wait for that child to finish cleanup before following up, including via ancestor job IDs.");
@@ -2928,7 +3087,10 @@ ${selection.alreadyDelivered.map(formatResult).join("\n\n")}`);
 				ctx.ui.notify("No configured models are available. You can still save inherit.", "warning");
 			}
 			const modelItems = buildModelSelectItems(availableModels, ctx);
-			const modelsById = new Map(availableModels.map((model) => [`${model.provider}/${model.id}`, model]));
+			const modelsById = new Map<string, ActiveModel>([
+				...availableModels.map((model): [string, ActiveModel] => [`${model.provider}/${model.id}`, model]),
+				...buildAntigravityModelChoices().modelsById.entries(),
+			]);
 
 			type EditorResult = { agents: EditableCustomAgent[]; typeDefault: EditableSubagentTypeDefault | undefined } | undefined;
 			const result = await ctx.ui.custom<EditorResult>(

@@ -14,7 +14,7 @@ import { SYMBOLS_FAMILY, SYMBOLS_FONT_PATH } from "./font-path.ts";
 import styles from "./launcher.module.css";
 import { messages } from "./messages.ts";
 import { socketUrl } from "./socket-url.ts";
-import { themeOf } from "./theme.ts";
+import { DEFAULT_THEME, themeOf } from "./theme.ts";
 import { isLaidOut, restoredScroll } from "./viewport.ts";
 import { XTERM_CSS } from "./xterm-style.ts";
 
@@ -37,7 +37,7 @@ function addStyle(): void {
 	// shows as a row of repeated characters. Then the icons' font, for the private-use ranges only: every other
 	// character keeps the monospace font.
 	sheet.replaceSync(
-		`${XTERM_CSS} .xterm .xterm-width-cache-measure-container { position: absolute; top: 0; left: -9999em; visibility: hidden; pointer-events: none; } @font-face { font-family: "${SYMBOLS_FAMILY}"; src: url("${SYMBOLS_FONT_PATH}") format("woff2"); font-display: block; unicode-range: U+23FB-23FE, U+2665, U+26A1, U+2B58, U+E000-F8FF, U+F0000-FFFFD; }`,
+		`${XTERM_CSS} .xterm .xterm-width-cache-measure-container { position: absolute; top: 0; left: -9999em; visibility: hidden; pointer-events: none; } .xterm .xterm-viewport { scrollbar-width: thin; scrollbar-color: rgba(148, 163, 184, 0.28) transparent; } .xterm .xterm-viewport::-webkit-scrollbar { width: 8px; } .xterm .xterm-viewport::-webkit-scrollbar-track { background: transparent; } .xterm .xterm-viewport::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.26); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; } .xterm .xterm-viewport::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.45); border: 2px solid transparent; background-clip: padding-box; } @font-face { font-family: "${SYMBOLS_FAMILY}"; src: url("${SYMBOLS_FONT_PATH}") format("woff2"); font-display: block; unicode-range: U+23FB-23FE, U+2665, U+26A1, U+2B58, U+E000-F8FF, U+F0000-FFFFD; }`,
 	);
 	document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 }
@@ -150,11 +150,20 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		// page's text would be dark on the terminal's dark ground.
 		const term = new Terminal({
 			cursorBlink: true,
+			cursorStyle: "bar",
+			cursorWidth: 2,
 			fontFamily: FONTS,
 			fontSize: FONT_SIZE,
+			lineHeight: 1.24,
 			scrollback: 10_000,
-			theme: { background: "#2e3440", foreground: "#d8dee9", cursor: "#d8dee9" },
+			theme: { ...DEFAULT_THEME },
 		});
+		const syncSurface = (target: HTMLElement | null) => {
+			const surface = target?.parentElement;
+			const bg = term.options.theme?.background;
+			if (surface !== null && surface !== undefined && bg !== undefined) surface.style.backgroundColor = bg;
+		};
+		syncSurface(element);
 		answerNothing(term);
 		// Copy and paste as Windows Terminal does (clipboard.ts).
 		const copySelection = () => {
@@ -344,6 +353,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				} else if (said.t === "theme") {
 					// Rex's colors only where they are dark (theme.ts): a light Rex theme leaves agents on white.
 					term.options.theme = { ...term.options.theme, ...themeOf(said) };
+					syncSurface(host.parentElement);
 				} else if (said.t === "exit") say({ kind: "said", text: t("exited", String(said.code ?? "")) });
 				else if (said.t === "error") say({ kind: "said", text: said.message ?? t("noTerminals") });
 			};
@@ -381,6 +391,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			view.hidden = false;
 			lastSent = undefined;
 			box.append(host);
+			syncSurface(box);
 			observer.disconnect();
 			observer.observe(box);
 			say(view.status);

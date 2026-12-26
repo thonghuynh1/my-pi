@@ -217,21 +217,29 @@
 	font-size: 11.5px;
 }
 
-/* A Rex terminal: its screen fills the box, a status line above it until it is live. */
+/* A Rex terminal: framed dark surface filling the pane, with a subtle status bar until live. */
 .rex {
 	display: flex;
 	flex: 1;
 	flex-direction: column;
 	min-block-size: 0;
 	min-inline-size: 0;
-	background: var(--semantic-color-background-primary, #2e3440);
-	color: var(--semantic-color-text-primary, #d8dee9);
+	overflow: hidden;
+	border: 1px solid rgba(148, 163, 184, 0.18);
+	border-radius: var(--semantic-dimension-radius-medium, 10px);
+	background: #1a1d24;
+	box-shadow:
+		inset 0 1px 0 rgba(255, 255, 255, 0.04),
+		0 1px 3px rgba(0, 0, 0, 0.16);
+	color: #e2e6ef;
 }
 
 .rexStatus {
 	margin: 0;
-	padding: 6px 10px;
-	color: var(--semantic-color-text-secondary);
+	padding: 6px 12px;
+	border-block-end: 1px solid rgba(148, 163, 184, 0.14);
+	background: rgba(255, 255, 255, 0.04);
+	color: #9aa5be;
 	font: var(--semantic-typography-ui-secondary);
 }
 
@@ -250,7 +258,7 @@
 /* A terminal's own element, moved between the views that show it. */
 .rexHost {
 	position: absolute;
-	inset: 6px 8px;
+	inset: 10px 12px;
 	transition: opacity 120ms;
 }
 

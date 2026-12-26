@@ -28,7 +28,7 @@ export function createCodexUsageReader(deps: CodexUsageDependencies): (signal: A
     const response = await (deps.fetch ?? globalThis.fetch)(ENDPOINT, request);
     const body = record(await responseJson(response, request.signal!));
     const limits = record(body.rate_limit), counts = record(body.rate_limit_reset_credits);
-    return { rateLimits: { primary: window(limits.primary_window), secondary: window(limits.secondary_window) },
+    return { ...(typeof body.plan_type === "string" ? { planType: body.plan_type } : {}), rateLimits: { primary: window(limits.primary_window), secondary: window(limits.secondary_window) },
       rateLimitResetCredits: { availableCount: counts.available_count, applicableAvailableCount: counts.applicable_available_count } };
   };
 }

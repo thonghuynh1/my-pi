@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CLAUDE_USAGE_REQUEST, ClaudeUsageError, readClaudeUsageAt } from "../lib/provider-usage/claude.ts";
-import { compactFooterRows, detailText, footerRows, parseClaude, type ProviderState } from "../lib/provider-usage/model.ts";
-import { providerReaders, type ProcessRequest } from "../lib/provider-usage/readers.ts";
+import { CLAUDE_USAGE_REQUEST, ClaudeUsageError, readClaudeUsageAt } from "../../pi-roam/usage/core/claude.ts";
+import { compactFooterRows, detailText, footerRows, parseClaude, type ProviderState } from "../../pi-roam/usage/core/model.ts";
+import { providerReaders, type ProcessRequest } from "../../pi-roam/usage/core/readers.ts";
 
 const signal = () => new AbortController().signal;
 // Sanitized enterprise usage-based seat data; legacy timestamps remain parser coverage.

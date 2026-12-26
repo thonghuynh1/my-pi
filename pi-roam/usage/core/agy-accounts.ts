@@ -1,8 +1,8 @@
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getAgentDir } from "./agent-dir.ts";
 import { writeAtomicJson } from "./durable-file.mjs";
-import type { ProviderState, UsageMetric } from "./provider-usage/model.ts";
+import type { ProviderState, UsageMetric } from "./model.ts";
 
 // Accounts are switched only through agy's own /logout and /login; Pi never
 // reads or copies agy's credentials. Each `agy /usage` read runs with a private

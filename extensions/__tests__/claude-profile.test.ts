@@ -18,7 +18,7 @@ import {
   suggestedProfileDir,
   switchClaudeProfile,
   withClaudeProfileEnv,
-} from "../lib/claude-profiles.ts";
+} from "../../pi-roam/usage/core/claude-profiles.ts";
 
 const tmp = () => mkdtempSync(path.join(tmpdir(), "claude-prof-"));
 const home = "/home/u";

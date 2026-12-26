@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { ClaudeUsageError, readClaudeUsageAt } from "../lib/provider-usage/claude.ts";
-import { detailText, parseClaude } from "../lib/provider-usage/model.ts";
-import { createProcessRunner, UsageReadError, type ProcessRequest } from "../lib/provider-usage/readers.ts";
+import { ClaudeUsageError, readClaudeUsageAt } from "../../pi-roam/usage/core/claude.ts";
+import { detailText, parseClaude } from "../../pi-roam/usage/core/model.ts";
+import { createProcessRunner, UsageReadError, type ProcessRequest } from "../../pi-roam/usage/core/readers.ts";
 
 const request = {
   command: "claude",

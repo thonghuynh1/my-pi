@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ProviderUsageMonitor, type MonitorClock } from "../lib/provider-usage/monitor.ts";
-import { UsageReadError, type ProviderReader } from "../lib/provider-usage/readers.ts";
-import { footerRows, type UsageMetric } from "../lib/provider-usage/model.ts";
+import { ProviderUsageMonitor, type MonitorClock } from "../../pi-roam/usage/core/monitor.ts";
+import { UsageReadError, type ProviderReader } from "../../pi-roam/usage/core/readers.ts";
+import { footerRows, type UsageMetric } from "../../pi-roam/usage/core/model.ts";
 
 class Clock implements MonitorClock {
   time = 1_000;

@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "tp.usage",
+	"version": "0.1.0",
+	"title": "Usage",
+	"description": "What is left of your subscriptions: a card at the foot of the sidebar with a ring per account, and its details with resets, pace and forecast.",
+	"requires": ["pi.coding", "pi.providers", "pi.radius", "pi.sessions", "pi.transcript"]
+}

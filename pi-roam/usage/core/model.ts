@@ -1,10 +1,12 @@
-export type ProviderId = "codex" | `codex-${number}` | "antigravity" | `antigravity-${number}` | "copilot" | "cursor" | `claude-${number}` | "muse";
+export type ProviderId = "codex" | `codex-${number}` | "antigravity" | `antigravity-${number}` | "copilot" | "cursor" | `claude-${number}` | "muse" | `pi-${string}`;
 export type QuotaWindow = { id: string; label: string; usedPercent: number; resetsAt?: number };
 export type QuotaGroup = { id: string; name: string; shortName: string; windows: QuotaWindow[]; asOf?: number };
 export type ResetCount = { kind: "known"; value: number } | { kind: "unknown" };
 export type ResetCredits = { available: ResetCount; applicable: ResetCount };
 export type UsageMetric =
-  | { kind: "quota"; groups: QuotaGroup[]; resetCredits?: ResetCredits }
+  | { kind: "quota"; groups: QuotaGroup[]; resetCredits?: ResetCredits; plan?: string }
+  // Prepaid credit: what is left, and what this period cost so far.
+  | { kind: "balance"; available: number; currency: string; spent?: number; resetsAt?: number }
   | { kind: "credits"; consumed: number; resetsAt?: number }
   // Claude usage-credit spend (money) plus any subscription quota windows; fetchedAt is Claude Code's own cache time.
   | { kind: "spend"; spend?: { used: number; limit?: number; currency: string; usedPercent?: number; severity?: string }; windows: QuotaWindow[]; fetchedAt?: number };
@@ -32,6 +34,9 @@ export function parseResetCount(value: unknown): ResetCount {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? { kind: "known", value } : { kind: "unknown" };
 }
 
+/** A plan's name as a provider gives it, short enough to show. */
+export const PLAN = /^[\w .+-]{1,40}$/;
+
 export function parseCodex(raw: unknown, displayName = "Codex"): UsageMetric {
   const data = record(raw);
   const bucket = record(record(data.rateLimitsByLimitId).codex ?? data.rateLimits);
@@ -46,7 +51,8 @@ export function parseCodex(raw: unknown, displayName = "Codex"): UsageMetric {
   if (!windows.length) return unavailable();
   windows.sort((a, b) => (a.id === "5h" ? -1 : b.id === "5h" ? 1 : 0));
   const counts = record(data.rateLimitResetCredits);
-  return { kind: "quota", groups: [{ id: "codex", name: displayName, shortName: displayName, windows }],
+  const plan = typeof data.planType === "string" && PLAN.test(data.planType) ? data.planType : undefined;
+  return { kind: "quota", ...(plan === undefined ? {} : { plan }), groups: [{ id: "codex", name: displayName, shortName: displayName, windows }],
     resetCredits: { available: parseResetCount(counts.availableCount), applicable: parseResetCount(counts.applicableAvailableCount) } };
 }
 
@@ -157,6 +163,34 @@ export function parseClaude(raw: unknown): UsageMetric {
   return { kind: "spend", spend, windows, fetchedAt };
 }
 
+/** The weekly limits of single models in Anthropic's own answer, beside the windows `parseClaude` reads. */
+function claudeModelWindows(limits: unknown): QuotaWindow[] {
+  const windows: QuotaWindow[] = [];
+  for (const raw of Array.isArray(limits) ? limits : []) {
+    const limit = record(raw);
+    const label = record(record(limit.scope).model).display_name;
+    if (limit.kind !== "weekly_scoped" || !finite(limit.percent) || limit.percent < 0 || typeof label !== "string" || !PLAN.test(label.trim())) continue;
+    const id = `week-${label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+    if (!windows.some((w) => w.id === id)) windows.push({ id, label: label.trim(), usedPercent: limit.percent, resetsAt: reset(limit.resets_at) });
+  }
+  return windows;
+}
+/** What `api.anthropic.com/api/oauth/usage` answers for a subscription's login. */
+export function parseClaudeApi(raw: unknown): UsageMetric {
+  const metric = parseClaude({ utilization: raw });
+  return metric.kind === "spend" ? { ...metric, windows: [...metric.windows, ...claudeModelWindows(record(raw).limits)] } : metric;
+}
+/** What Radius's `/v1/billing` answers. */
+export function parseRadius(raw: unknown): UsageMetric {
+  const data = record(raw);
+  const available = record(data.balance).available;
+  const period = record(data.current_period);
+  if (!finite(available) || typeof data.currency !== "string" || !/^[A-Za-z]{3}$/.test(data.currency)) return unavailable();
+  const spent = period.actual_charged;
+  const resetsAt = reset(period.ends_at);
+  return { kind: "balance", available, currency: data.currency.toUpperCase(), ...(finite(spent) && spent >= 0 ? { spent } : {}), ...(resetsAt === undefined ? {} : { resetsAt }) };
+}
+
 const claudeFull = (state: ProviderState): string => state.name || "Claude";
 const claudeShort = (state: ProviderState): string => state.name || "Claude";
 const percent = (n: number): string => `${Number(n.toFixed(1))}%`;
@@ -166,6 +200,7 @@ export function footerRows(states: readonly ProviderState[]): string[] {
   return states.flatMap((state) => {
     if (!state.value) return [];
     const stale = state.error && state.value ? " · stale" : "";
+    if (state.value.kind === "balance") return [`${state.name} ${dollars(state.value.available, state.value.currency)} left${stale}`];
     if (state.value.kind === "credits") return [`Copilot ${state.value.consumed.toLocaleString("en-US")} credits used${stale}`];
     if (state.value.kind === "spend") {
       const { spend, windows } = state.value;
@@ -231,6 +266,11 @@ export function compactFooterRows(states: readonly ProviderState[], paint: Usage
       continue;
     }
     if (!state.value) continue;
+    if (state.value.kind === "balance") {
+      const { available, currency } = state.value;
+      append(accounts, state.name, (label) => paint("ok", `${label} ${dollars(available, currency)}${stale}`));
+      continue;
+    }
     if (state.value.kind === "credits") {
       // User-requested credit-equivalent display, not a verified billing amount.
       const amount = Math.round(state.value.consumed / 100).toLocaleString("en-US");
@@ -294,6 +334,10 @@ export function usageTable(states: readonly ProviderState[], now = Date.now(), p
       lines.push(row(name, [], [state.status === "loading" ? "loading\u2026" : state.error ?? "unavailable"]));
       continue;
     }
+    if (state.value.kind === "balance") {
+      lines.push(row(state.name, [], [`${dollars(state.value.available, state.value.currency)} left`, status]));
+      continue;
+    }
     if (state.value.kind === "credits") {
       const credits = state.value.consumed;
       lines.push(row(name, [], [`$${Math.round(credits / 100).toLocaleString("en-US")} (${credits.toLocaleString("en-US")} credits)`,
@@ -325,6 +369,7 @@ export function detailText(states: readonly ProviderState[]): string {
       `  Last success: ${localized(state.lastSuccess)}`];
     if (state.error) lines.push(`  Reason: ${state.error}`);
     if (!state.value) lines.push("  Usage unavailable (no successful read)");
+    else if (state.value.kind === "balance") lines.push(`  ${dollars(state.value.available, state.value.currency)} left`);
     else if (state.value.kind === "spend") {
       const { spend, windows, fetchedAt } = state.value;
       for (const w of windows) lines.push(`  ${w.id === "5h" ? "Five-hour window (5h)" : "Weekly window (week)"}: ${percent(w.usedPercent)} used · resets: ${localized(w.resetsAt)}`);

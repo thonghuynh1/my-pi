@@ -4,8 +4,8 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import path from "node:path";
-import { CLAUDE_USAGE_REQUEST, readClaudeUsageAt } from "../lib/provider-usage/claude.ts";
-import { CODEX_INITIALIZE, COPILOT_FIELDS, createProcessRunner, createTreeTerminator, providerReaders, resolveLaunch, UsageReadError, type ProcessRequest } from "../lib/provider-usage/readers.ts";
+import { CLAUDE_USAGE_REQUEST, readClaudeUsageAt } from "../../pi-roam/usage/core/claude.ts";
+import { CODEX_INITIALIZE, COPILOT_FIELDS, createProcessRunner, createTreeTerminator, providerReaders, resolveLaunch, UsageReadError, type ProcessRequest } from "../../pi-roam/usage/core/readers.ts";
 
 function processFixture(options: { timeoutMs?: number; maxOutputBytes?: number } = {}) {
   const events = new EventEmitter();

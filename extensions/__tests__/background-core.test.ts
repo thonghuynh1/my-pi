@@ -9,13 +9,21 @@ import { bashShell } from "../../pi-roam/background-jobs/core/shell.ts";
 
 const core = fileURLToPath(new URL("../../pi-roam/background-jobs/core/", import.meta.url));
 
-const subagentCore = fileURLToPath(new URL("../../pi-roam/subagent-default/core/", import.meta.url));
+const plugins = fileURLToPath(new URL("../../pi-roam/", import.meta.url));
+const cores = ["background-jobs", "subagent-default", "usage"].map((plugin) => join(plugins, plugin, "core"));
 
 test("the shared cores import only Node and themselves, so both the CLI and Pi Roam can use them", () => {
-  for (const [folder, name] of [core, subagentCore].flatMap((folder) => readdirSync(folder).map((name) => [folder, name]))) {
+  for (const [folder, name] of cores.flatMap((folder) => readdirSync(folder).map((name) => [folder, name]))) {
     const text = readFileSync(join(folder, name), "utf8");
     for (const [, from] of text.matchAll(/\bfrom\s+["']([^"']+)["']|\bimport\s*\(?["']([^"']+)["']/g).map((m) => [m[0], m[1] ?? m[2]]))
       assert.match(from, /^(node:|\.\/)/, `${name} imports ${from}`);
+  }
+});
+
+test("the one file two cores need is the same in both: a plugin can't reach into another", () => {
+  for (const name of ["durable-file.mjs", "durable-file.d.mts"]) {
+    const [jobs, usage] = ["background-jobs", "usage"].map((plugin) => readFileSync(join(plugins, plugin, "core", name), "utf8").replaceAll("\r\n", "\n"));
+    assert.equal(usage, jobs, name);
   }
 });
 

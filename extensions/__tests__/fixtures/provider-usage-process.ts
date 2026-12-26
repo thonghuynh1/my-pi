@@ -1,6 +1,6 @@
 import { appendFileSync } from "node:fs";
-import { SharedUsageCache } from "../../lib/provider-usage/shared-cache.ts";
-import type { UsageScope } from "../../lib/provider-usage/scope.ts";
+import { SharedUsageCache } from "../../../pi-roam/usage/core/shared-cache.ts";
+import type { UsageScope } from "../../../pi-roam/usage/core/scope.ts";
 
 export async function run(options: { root: string; counter: string; scope: UsageScope; now: number; fail?: boolean; gate?: boolean; abortAfterMs?: number }): Promise<void> {
   const queued: string[] = [];

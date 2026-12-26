@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { truncateToWidth } from "@earendil-works/pi-tui";
-import { parseCodex, parseAntigravity, parseCopilot, parseCursor, parseMuse, usageBar, usageTable, footerRows, compactFooterRows, detailText, type ProviderState } from "../lib/provider-usage/model.ts";
+import { parseCodex, parseAntigravity, parseCopilot, parseCursor, parseMuse, usageBar, usageTable, footerRows, compactFooterRows, detailText, type ProviderState } from "../../pi-roam/usage/core/model.ts";
 
 process.env.TZ = "UTC";
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AccountsModal, actionForKey, buildAccountView, pickClaudeModel, slotName, type AccountRow, type CodexRow } from "../account.ts";
-import type { ClaudeProfile } from "../lib/claude-profiles.ts";
+import type { ClaudeProfile } from "../../pi-roam/usage/core/claude-profiles.ts";
 
 const profile = (index: number, configDir: string): ClaudeProfile =>
   ({ id: `claude-${index}`, index, name: `Claude ${index}`, configDir, provider: index === 1 ? "claude-bridge" : `claude-bridge-${index}`, useApiKey: index === 1 });

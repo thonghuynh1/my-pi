@@ -1,7 +1,12 @@
 import { mkdirSync, readFileSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { BUILTIN_CODEX, type CodexPaths, type CodexSlot } from "../../pi-roam/usage/core/codex-slots.ts";
 import { formatModelRef, type ModelRef, parseModelRef, readSubagentDefault, writeSubagentDefault } from "../../pi-roam/subagent-default/core/model-ref.ts";
+
+// Which logins there are and whose they are is shared with the Pi Roam plugin, in pi-roam/usage/core/.
+export {
+  BUILTIN_CODEX, type CodexIdentity, type CodexPaths, type CodexSlot, defaultCodexPaths, identityFromAccessToken, loadCodexSlots, slotIdentity,
+} from "../../pi-roam/usage/core/codex-slots.ts";
 
 // Pi has one built-in Codex provider (`openai-codex`) with one auth.json slot.
 // Extra ChatGPT accounts become clone providers (`codex-2`, `codex-3`, ...),
@@ -9,39 +14,8 @@ import { formatModelRef, type ModelRef, parseModelRef, readSubagentDefault, writ
 // on different accounts at the same time. Pi owns login and token refresh for
 // every slot; this module only tracks slot ids, labels, and role settings.
 
-export const BUILTIN_CODEX = "openai-codex";
-
-export interface CodexSlot {
-  provider: string;
-  label?: string;
-}
-
 export interface CodexSlotConfig {
   slots: CodexSlot[];
-}
-
-export interface CodexIdentity {
-  key: string;
-  email?: string;
-  plan?: string;
-}
-
-export interface CodexPaths {
-  agentDir: string;
-  authFile: string;
-  configFile: string;
-  settingsFile: string;
-  subagentModelsFile: string;
-}
-
-export function defaultCodexPaths(agentDir: string = getAgentDir()): CodexPaths {
-  return {
-    agentDir,
-    authFile: path.join(agentDir, "auth.json"),
-    configFile: path.join(agentDir, "codex-slots.json"),
-    settingsFile: path.join(agentDir, "settings.json"),
-    subagentModelsFile: path.join(agentDir, "agents", "models.json"),
-  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -62,28 +36,6 @@ function writeJson(file: string, value: unknown, mode?: number): void {
   writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, mode === undefined ? "utf8" : { encoding: "utf8", mode });
 }
 
-const SLOT_ID = /^codex-\d+$/;
-
-// The built-in slot always comes first; config only adds clones and labels.
-export function loadCodexSlots(configFile: string): CodexSlot[] {
-  const raw = readJson(configFile).slots;
-  const seen = new Set<string>([BUILTIN_CODEX]);
-  const builtin: CodexSlot = { provider: BUILTIN_CODEX };
-  const clones: CodexSlot[] = [];
-  for (const entry of Array.isArray(raw) ? raw : []) {
-    if (!isRecord(entry) || typeof entry.provider !== "string") continue;
-    const label = typeof entry.label === "string" && entry.label.trim() ? entry.label.trim() : undefined;
-    if (entry.provider === BUILTIN_CODEX) {
-      if (label) builtin.label = label;
-      continue;
-    }
-    if (!SLOT_ID.test(entry.provider) || seen.has(entry.provider)) continue;
-    seen.add(entry.provider);
-    clones.push({ provider: entry.provider, ...(label ? { label } : {}) });
-  }
-  return [builtin, ...clones];
-}
-
 export function saveCodexSlots(configFile: string, slots: CodexSlot[]): void {
   writeJson(configFile, { slots: slots.map((s) => ({ provider: s.provider, ...(s.label ? { label: s.label } : {}) })) });
 }
@@ -95,36 +47,6 @@ export function nextSlotId(slots: CodexSlot[]): string {
 
 export function isCodexProvider(provider: string | undefined, slots: CodexSlot[]): boolean {
   return provider !== undefined && slots.some((slot) => slot.provider === provider);
-}
-
-// ---- identity -------------------------------------------------------------
-
-function decodeJwtPayload(token: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"));
-    return isRecord(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-// Unverified JWT claims; used only to label slots and spot duplicates.
-export function identityFromAccessToken(access: string, accountId?: string): CodexIdentity {
-  const payload = decodeJwtPayload(access);
-  const profile = isRecord(payload["https://api.openai.com/profile"]) ? payload["https://api.openai.com/profile"] : {};
-  const auth = isRecord(payload["https://api.openai.com/auth"]) ? payload["https://api.openai.com/auth"] : {};
-  const str = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
-  const email = str(profile.email);
-  const plan = str(auth.chatgpt_plan_type);
-  const account = str(accountId) ?? str(auth.chatgpt_account_id);
-  const user = str(auth.chatgpt_user_id) ?? str(payload.sub);
-  return { key: `${account ?? "?"}|${email ?? user ?? "?"}`, ...(email ? { email } : {}), ...(plan ? { plan } : {}) };
-}
-
-export function slotIdentity(authFile: string, provider: string): CodexIdentity | undefined {
-  const credential = readJson(authFile)[provider];
-  if (!isRecord(credential) || credential.type !== "oauth" || typeof credential.access !== "string") return undefined;
-  return identityFromAccessToken(credential.access, typeof credential.accountId === "string" ? credential.accountId : undefined);
 }
 
 // Two slots holding the same ChatGPT login would each refresh it, and OpenAI

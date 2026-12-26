@@ -23,7 +23,7 @@ import {
   type ClaudeIdentity,
   type ClaudeProfile,
   type ClaudeProfileId,
-} from "./lib/claude-profiles.ts";
+} from "../pi-roam/usage/core/claude-profiles.ts";
 import { bindBridgeRegistry, registerClaudeClones } from "./lib/claude-providers.ts";
 import {
   BUILTIN_CODEX,
@@ -46,11 +46,11 @@ import {
   type ModelRef,
 } from "./lib/codex-accounts.ts";
 import { createCodexCloneProvider } from "./lib/codex-providers.ts";
-import { agyAccountsSnapshot, forgetAgyAccount, lastKnownUsage, loadAgyAccounts, saveAgyAccounts, type AgyAccount, type AgyAccounts } from "./lib/agy-accounts.ts";
+import { agyAccountsSnapshot, forgetAgyAccount, lastKnownUsage, loadAgyAccounts, saveAgyAccounts, type AgyAccount, type AgyAccounts } from "../pi-roam/usage/core/agy-accounts.ts";
 import { TextPrompt, centerText, wrapInBox } from "./lib/picker-ui.ts";
-import { createCodexUsageReader } from "./lib/provider-usage/codex.ts";
-import { parseCodex } from "./lib/provider-usage/model.ts";
-import { resolveLaunch } from "./lib/provider-usage/readers.ts";
+import { createCodexUsageReader } from "../pi-roam/usage/core/codex.ts";
+import { parseCodex } from "../pi-roam/usage/core/model.ts";
+import { resolveLaunch } from "../pi-roam/usage/core/readers.ts";
 
 export const piExtension = { id: "account" };
 

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { closeSync, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { identityFromAccessToken } from "./codex-slots.ts";
 import type { ProviderId } from "./model.ts";
 
 export type UsageScope = { key: string; generation: string; identity: "known" | "opaque" };
@@ -91,7 +92,10 @@ export function usageScope(id: ProviderId, configDir?: string, deps: ScopeDepend
     } else if (id === "codex" || id.startsWith("codex-")) {
       const token = await deps.codexApiKey?.(id);
       if (token !== undefined) {
-        const key = hash(["provider-usage-codex-pi-oauth-v1", id, platform, digest(token)]);
+        // By account where the token says whose it is: every pi signed in to it, the CLI or Pi Roam, shares its reading.
+        const account = identityFromAccessToken(token).key;
+        const key = account.includes("?") ? hash(["provider-usage-codex-pi-oauth-v1", id, platform, digest(token)])
+          : hash(["provider-usage-codex-account-v1", platform, digest(account)]);
         return { key, generation: key, identity: "known" };
       }
       if (id.startsWith("codex-")) {

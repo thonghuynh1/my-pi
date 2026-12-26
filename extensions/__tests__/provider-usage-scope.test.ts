@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { mkdtempSync, rmSync, utimesSync, writeFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { usageScope, type ScopeDependencies } from "../lib/provider-usage/scope.ts";
-import { providerReaders } from "../lib/provider-usage/readers.ts";
-import type { ProviderId } from "../lib/provider-usage/model.ts";
+import { usageScope, type ScopeDependencies } from "../../pi-roam/usage/core/scope.ts";
+import { providerReaders } from "../../pi-roam/usage/core/readers.ts";
+import type { ProviderId } from "../../pi-roam/usage/core/model.ts";
 
 function fixture(env: NodeJS.ProcessEnv = {}, platform: NodeJS.Platform = "linux", home = "/fixture-home") {
   const files = new Map<string, Buffer>();

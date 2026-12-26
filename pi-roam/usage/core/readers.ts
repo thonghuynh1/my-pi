@@ -10,9 +10,9 @@ import { createCursorUsageReader } from "./cursor.ts";
 import { createCodexUsageReader } from "./codex.ts";
 import { createCodexResetAccess, type CodexProviderId, type CodexResetTarget, type AccountBinding, type ResetAttempt, type ResetCredit, type ResetOutcome } from "./codex-reset.ts";
 import { ClaudeUsageError, readClaudeUsageAt } from "./claude.ts";
-import { claudeProfiles, type ClaudeProfile } from "../claude-profiles.ts";
-import { agyLogEmail } from "../agy-accounts.ts";
-import { BUILTIN_CODEX, defaultCodexPaths, slotIdentity, type CodexSlot } from "../codex-accounts.ts";
+import { claudeProfiles, type ClaudeProfile } from "./claude-profiles.ts";
+import { agyLogEmail } from "./agy-accounts.ts";
+import { BUILTIN_CODEX, defaultCodexPaths, slotIdentity, type CodexSlot } from "./codex-slots.ts";
 import { parseAntigravity, parseClaude, parseCodex, parseCopilot, parseCursor, parseMuse, type ProviderId, type UsageMetric } from "./model.ts";
 
 export class UsageReadError extends Error {}

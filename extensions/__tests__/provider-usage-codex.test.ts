@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { providerReaders, UsageReadError } from "../lib/provider-usage/readers.ts";
-import { usageScope } from "../lib/provider-usage/scope.ts";
+import { providerReaders, UsageReadError } from "../../pi-roam/usage/core/readers.ts";
+import { usageScope } from "../../pi-roam/usage/core/scope.ts";
 import usageFooter from "../usage-footer.ts";
-import { SharedUsageCache } from "../lib/provider-usage/shared-cache.ts";
+import { SharedUsageCache } from "../../pi-roam/usage/core/shared-cache.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
-import { compactFooterRows } from "../lib/provider-usage/model.ts";
+import { compactFooterRows } from "../../pi-roam/usage/core/model.ts";
 
 const token = (account: string, plan: string) => `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({
   "https://api.openai.com/auth": { chatgpt_account_id: account, chatgpt_plan_type: plan },

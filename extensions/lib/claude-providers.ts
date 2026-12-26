@@ -1,6 +1,6 @@
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { CLAUDE_BRIDGE, claudeLoginSteps, claudeProfiles, isProfileReady, withClaudeProfileEnv, type ClaudeProfile } from "./claude-profiles.ts";
+import { CLAUDE_BRIDGE, claudeLoginSteps, claudeProfiles, isProfileReady, withClaudeProfileEnv, type ClaudeProfile } from "../../pi-roam/usage/core/claude-profiles.ts";
 
 // pi-claude-bridge stores the streamSimple that owns its session state here
 // (first loaded instance wins). Clones route through it so every account

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getAgentDir } from "./agent-dir.ts";
 
 // Claude Code accounts are numbered profiles, each its own CLAUDE_CONFIG_DIR
 // and its own provider: profile 1 is the bridge's `claude-bridge`, the rest

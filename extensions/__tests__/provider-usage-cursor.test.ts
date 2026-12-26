@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createCursorUsageReader, type CursorUsageDependencies } from "../lib/provider-usage/cursor.ts";
+import { createCursorUsageReader, type CursorUsageDependencies } from "../../pi-roam/usage/core/cursor.ts";
 
 const now = 1_800_000_000_000;
 const jwt = (claims: unknown = { exp: now / 1000 + 3600 }) => `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.c2ln`;

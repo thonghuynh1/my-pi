@@ -2,13 +2,13 @@ import { calculateCost } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text, matchesKey, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { ProviderUsageMonitor } from "./lib/provider-usage/monitor.ts";
-import { providerReaderBundle, UsageReadError } from "./lib/provider-usage/readers.ts";
-import { createCodexResetFlow, type CodexResetFlow } from "./lib/provider-usage/codex-reset.ts";
+import { ProviderUsageMonitor } from "../pi-roam/usage/core/monitor.ts";
+import { providerReaderBundle, UsageReadError } from "../pi-roam/usage/core/readers.ts";
+import { createCodexResetFlow, type CodexResetFlow } from "./lib/codex-reset-flow.ts";
 import { defaultCodexPaths, loadCodexSlots } from "./lib/codex-accounts.ts";
-import { isClaudeBridgeProvider } from "./lib/claude-profiles.ts";
-import { agyAccountsSnapshot, recordAgyRead, withAgyAccountStates } from "./lib/agy-accounts.ts";
-import { detailText, compactFooterRows, usageTable, type UsagePaint } from "./lib/provider-usage/model.ts";
+import { isClaudeBridgeProvider } from "../pi-roam/usage/core/claude-profiles.ts";
+import { agyAccountsSnapshot, recordAgyRead, withAgyAccountStates } from "../pi-roam/usage/core/agy-accounts.ts";
+import { detailText, compactFooterRows, usageTable, type UsagePaint } from "../pi-roam/usage/core/model.ts";
 import {
   createManagedExtension,
   loadCapabilityVisibilitySettings,

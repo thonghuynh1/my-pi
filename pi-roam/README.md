@@ -1,6 +1,6 @@
 # my-pi's Pi Roam plugins
 
-Seven Pi Roam plugins, installed together as one plugin source: agent-launcher, background-jobs, cockpit, file-tools, orca-sidebar, subagent-default, workspaces.
+Eight Pi Roam plugins, installed together as one plugin source: agent-launcher, background-jobs, cockpit, file-tools, orca-sidebar, subagent-default, usage, workspaces.
 
 ## Install on a computer
 
@@ -32,5 +32,5 @@ this folder as a source must not also have copies of the same plugins in its Pi'
 
 ## Shared with the pi CLI
 
-background-jobs and subagent-default each have a `core/` that my-pi's CLI extensions import too: behaviour and wording
+background-jobs, subagent-default and usage each have a `core/` that my-pi's CLI extensions import too: behaviour and wording
 live there, once. A `core/` imports only Node and itself.

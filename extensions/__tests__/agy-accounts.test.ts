@@ -7,9 +7,9 @@ import { AccountsModal, actionForKey, agyUsageText, buildAccountView, type Accou
 import {
   agyLogEmail, forgetAgyAccount, lastKnownUsage, loadAgyAccounts, parseAgyAccounts, saveAgyAccounts,
   withAgyAccountStates, withAgyRead, type AgyAccounts,
-} from "../lib/agy-accounts.ts";
-import { compactFooterRows, usageTable, type ProviderState, type UsageMetric } from "../lib/provider-usage/model.ts";
-import { providerReaders, type ProcessRequest } from "../lib/provider-usage/readers.ts";
+} from "../../pi-roam/usage/core/agy-accounts.ts";
+import { compactFooterRows, usageTable, type ProviderState, type UsageMetric } from "../../pi-roam/usage/core/model.ts";
+import { providerReaders, type ProcessRequest } from "../../pi-roam/usage/core/readers.ts";
 
 const NOW = Date.parse("2026-12-04T12:00:00Z");
 const metric = (five: number, week: number, fiveReset = NOW + 3_600_000): UsageMetric => ({ kind: "quota", groups: [

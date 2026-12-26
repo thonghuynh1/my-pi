@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { providerReaderBundle } from "../lib/provider-usage/readers.ts";
-import { createCodexResetAccess, createCodexResetFlow, type CodexResetTarget, type ResetCredit, type ResetOutcome } from "../lib/provider-usage/codex-reset.ts";
+import { providerReaderBundle } from "../../pi-roam/usage/core/readers.ts";
+import { createCodexResetFlow } from "../lib/codex-reset-flow.ts";
+import { createCodexResetAccess, type CodexResetTarget, type ResetCredit, type ResetOutcome } from "../../pi-roam/usage/core/codex-reset.ts";
 
 const token = (account: string) => `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: account } })).toString("base64url")}.signature`;
 const target: CodexResetTarget = { id: "codex-2", name: "Codex 2" };

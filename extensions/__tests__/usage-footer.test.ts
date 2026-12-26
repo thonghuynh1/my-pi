@@ -3,10 +3,11 @@ import { test } from "node:test";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
 import usageFooter, { estimateCursorPlanCost, layoutUsageLines } from "../usage-footer.ts";
-import { createCodexResetFlow, type CodexResetFlow, type ResetOutcome } from "../lib/provider-usage/codex-reset.ts";
-import { ProviderUsageMonitor, type MonitorClock } from "../lib/provider-usage/monitor.ts";
-import { UsageReadError, type ProviderReader } from "../lib/provider-usage/readers.ts";
-import { parseClaude } from "../lib/provider-usage/model.ts";
+import { createCodexResetFlow, type CodexResetFlow } from "../lib/codex-reset-flow.ts";
+import type { ResetOutcome } from "../../pi-roam/usage/core/codex-reset.ts";
+import { ProviderUsageMonitor, type MonitorClock } from "../../pi-roam/usage/core/monitor.ts";
+import { UsageReadError, type ProviderReader } from "../../pi-roam/usage/core/readers.ts";
+import { parseClaude } from "../../pi-roam/usage/core/model.ts";
 
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 function fixture(mode = "tui", options: { readers?: ProviderReader[]; now?: () => number; flow?: CodexResetFlow } = {}) {

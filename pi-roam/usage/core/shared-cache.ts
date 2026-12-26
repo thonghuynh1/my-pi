@@ -3,9 +3,9 @@ import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpat
 import { createServer, type ListenOptions, type Server } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { writeAtomicJson } from "../durable-file.mjs";
-import type { UsageMetric, QuotaWindow, ResetCount } from "./model.ts";
+import { getAgentDir } from "./agent-dir.ts";
+import { writeAtomicJson } from "./durable-file.mjs";
+import { PLAN, type UsageMetric, type QuotaWindow, type ResetCount } from "./model.ts";
 import type { ProviderReader } from "./readers.ts";
 import type { UsageScope } from "./scope.ts";
 
@@ -53,8 +53,9 @@ function normalizeMetric(input: unknown, now: number): UsageMetric {
   const windows = (v: unknown): QuotaWindow[] => {
     if (!Array.isArray(v) || v.length > 16 || new Set(v.map((w: unknown) => object(w) ? w.id : undefined)).size !== v.length) throw new Error("Invalid windows");
     return v.map((w: unknown) => {
-      if (!object(w) || typeof w.id !== "string" || !/^(?:5h|week|month|auto|api|[1-9]\d{0,6}m)$/.test(w.id)) throw new Error("Invalid window");
-      const label = w.id === "auto" ? "Auto" : w.id === "api" ? "API" : w.id;
+      if (!object(w) || typeof w.id !== "string" || !/^(?:5h|week|month|auto|api|[1-9]\d{0,6}m|week-[a-z0-9-]{1,40})$/.test(w.id)) throw new Error("Invalid window");
+      const label = w.id === "auto" ? "Auto" : w.id === "api" ? "API"
+        : w.id.startsWith("week-") && typeof w.label === "string" && PLAN.test(w.label) ? w.label : w.id;
       return { id: w.id, label, usedPercent: amount(w.usedPercent), ...(w.resetsAt === undefined ? {} : { resetsAt: optionalTime(w.resetsAt, now, 366 * 86_400_000) }) };
     });
   };
@@ -70,13 +71,18 @@ function normalizeMetric(input: unknown, now: number): UsageMetric {
     };
     const resetCredits = input.resetCredits;
     if (resetCredits !== undefined && !object(resetCredits)) throw new Error("Invalid reset credits");
-    return { kind: "quota", ...(object(resetCredits) ? { resetCredits: { available: count(resetCredits.available), applicable: count(resetCredits.applicable) } } : {}), groups: input.groups.map((g: unknown) => {
+    return { kind: "quota", ...(typeof input.plan === "string" && PLAN.test(input.plan) ? { plan: input.plan } : {}), ...(object(resetCredits) ? { resetCredits: { available: count(resetCredits.available), applicable: count(resetCredits.applicable) } } : {}), groups: input.groups.map((g: unknown) => {
       if (!object(g) || typeof g.id !== "string" || !Object.hasOwn(names, g.id)) throw new Error("Invalid group");
       const [name, shortName] = names[g.id];
       const normalized = windows(g.windows);
       if (!normalized.length) throw new Error("Invalid windows");
       return { id: g.id, name, shortName, windows: normalized };
     }) };
+  }
+  if (input.kind === "balance") {
+    if (typeof input.available !== "number" || !Number.isFinite(input.available) || typeof input.currency !== "string" || !/^[A-Z]{3}$/.test(input.currency)) throw new Error("Invalid balance");
+    return { kind: "balance", available: input.available, currency: input.currency, ...(input.spent === undefined ? {} : { spent: amount(input.spent) }),
+      ...(input.resetsAt === undefined ? {} : { resetsAt: optionalTime(input.resetsAt, now, 366 * 86_400_000) }) };
   }
   if (input.kind === "spend") {
     const normalized = windows(input.windows);

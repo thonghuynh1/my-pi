@@ -5,11 +5,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { SharedUsageCache, SHARED_USAGE_TTL, usageLockAddress, type SharedObservation } from "../lib/provider-usage/shared-cache.ts";
-import { ProviderUsageMonitor } from "../lib/provider-usage/monitor.ts";
-import type { UsageScope } from "../lib/provider-usage/scope.ts";
-import type { ProviderReader } from "../lib/provider-usage/readers.ts";
-import type { UsageMetric } from "../lib/provider-usage/model.ts";
+import { SharedUsageCache, SHARED_USAGE_TTL, usageLockAddress, type SharedObservation } from "../../pi-roam/usage/core/shared-cache.ts";
+import { ProviderUsageMonitor } from "../../pi-roam/usage/core/monitor.ts";
+import type { UsageScope } from "../../pi-roam/usage/core/scope.ts";
+import type { ProviderReader } from "../../pi-roam/usage/core/readers.ts";
+import type { UsageMetric } from "../../pi-roam/usage/core/model.ts";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const scope = (): UsageScope => ({ key: hash(randomUUID()), generation: hash("fixture-generation"), identity: "known" });

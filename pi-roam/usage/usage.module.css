@@ -1,0 +1,519 @@
+/* The colours are the theme's own (Elanor's tokens), so light and dark follow. */
+
+.dock,
+.toggle,
+.details {
+	--usage-ok: var(--semantic-color-icon-information);
+	--usage-warn: var(--semantic-color-icon-warning);
+	--usage-high: var(--semantic-color-icon-negative);
+	--usage-track: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+/* ── The card in the sidebar ── */
+
+.dock {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	box-sizing: border-box;
+	inline-size: calc(100% - 16px);
+	margin: 6px 8px 8px;
+	padding: 5px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: 12px;
+	background: var(--semantic-color-background-surface);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-tertiary);
+	text-align: start;
+	cursor: pointer;
+	transition: background 120ms ease;
+}
+
+.dock:hover,
+.dock[data-popup-open] {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.dock:focus-visible {
+	outline: 2px solid var(--semantic-color-focus-ring);
+	outline-offset: 1px;
+}
+
+.dock[data-collapsed] {
+	align-items: center;
+	inline-size: auto;
+	margin-inline: auto;
+	padding: 3px;
+}
+
+.columns {
+	display: flex;
+	gap: 9px;
+	padding: 2px 6px 1px;
+	color: var(--semantic-color-text-secondary);
+	font-size: 11px;
+}
+
+.columns > :first-child {
+	flex: 1;
+	font-weight: 500;
+}
+
+.columns > :not(:first-child) {
+	min-inline-size: 36px;
+	text-align: end;
+}
+
+.row {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	min-inline-size: 0;
+	padding: 2px 6px 2px 2px;
+}
+
+.dock[data-collapsed] .row {
+	padding: 1px;
+}
+
+.name {
+	flex: 1;
+	overflow: hidden;
+	min-inline-size: 0;
+	font-size: 12.5px;
+	font-weight: 600;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.figure {
+	min-inline-size: 36px;
+	font-size: 12.5px;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	text-align: end;
+}
+
+.figure[data-none] {
+	color: var(--semantic-color-text-secondary);
+	opacity: 0.5;
+}
+
+.figure[data-level="warn"] {
+	color: var(--semantic-color-text-warning);
+}
+
+.figure[data-level="high"] {
+	color: var(--semantic-color-text-negative);
+}
+
+.idle {
+	padding: 4px 6px 6px;
+	color: var(--semantic-color-text-secondary);
+	font-size: 12px;
+}
+
+.amount {
+	color: var(--semantic-color-text-secondary);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+/* ── The button in the foot ── */
+
+.toggle {
+	display: grid;
+	flex: none;
+	place-items: center;
+	inline-size: 26px;
+	block-size: 26px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	cursor: pointer;
+}
+
+.toggle:hover,
+.toggle[aria-expanded="true"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.toggle:focus-visible {
+	outline: 2px solid var(--semantic-color-focus-ring);
+}
+
+.gauge :is(.track, .arc) {
+	stroke-width: 4.5;
+}
+
+.gauge > circle:last-child {
+	fill: var(--usage-ok);
+}
+
+.gauge > circle[data-level="warn"]:last-child {
+	fill: var(--usage-warn);
+}
+
+.gauge > circle[data-level="high"]:last-child {
+	fill: var(--usage-high);
+}
+
+/* ── Rings ── */
+
+.ring {
+	position: relative;
+	display: inline-grid;
+	flex: none;
+	place-items: center;
+	inline-size: 32px;
+	block-size: 32px;
+}
+
+.ring > * {
+	grid-area: 1 / 1;
+}
+
+.ring[data-bare]::before {
+	content: "";
+	grid-area: 1 / 1;
+	inline-size: 26px;
+	block-size: 26px;
+	border-radius: 50%;
+	background: var(--usage-track);
+}
+
+.letter {
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 1;
+}
+
+.ring[data-stale] {
+	opacity: 0.55;
+}
+
+.track,
+.arc {
+	fill: none;
+	stroke-width: 2.5;
+}
+
+.track {
+	stroke: var(--usage-track);
+}
+
+.arc {
+	stroke: var(--usage-ok);
+	stroke-linecap: round;
+	transition: stroke-dasharray 600ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.arc[data-level="warn"] {
+	stroke: var(--usage-warn);
+}
+
+.arc[data-level="high"] {
+	stroke: var(--usage-high);
+}
+
+/* ── The details ── */
+
+.popup.popup {
+	overflow: auto;
+	box-sizing: border-box;
+	inline-size: min(400px, calc(100vw - 24px));
+	max-block-size: min(720px, var(--available-height, 90vh));
+	padding: 0;
+	border-radius: 18px;
+	scrollbar-width: thin;
+}
+
+.popup .details {
+	margin-inline: 0;
+	padding: 0 12px 12px;
+}
+
+.pane {
+	overflow: auto;
+	block-size: 100%;
+	padding: 16px;
+}
+
+.details {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	max-inline-size: 560px;
+	margin-inline: auto;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.details :is(h2, h3, h4, p, ul) {
+	margin: 0;
+}
+
+.head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 0 0 0 4px;
+}
+
+/* Stays in sight over the cards passing under it. */
+.popup .head {
+	position: sticky;
+	inset-block-start: 0;
+	z-index: 1;
+	margin-inline: -12px;
+	padding: 10px 12px 8px 16px;
+	background: var(--semantic-color-background-canvas);
+}
+
+.head h2 {
+	font: var(--semantic-typography-heading-app-6);
+}
+
+.turning {
+	animation: turn 900ms linear infinite;
+}
+
+@keyframes turn {
+	to {
+		rotate: 360deg;
+	}
+}
+
+.card {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding: 14px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: 14px;
+	background: var(--semantic-color-background-surface);
+	/* Under the popup's head, which stays in sight. */
+	scroll-margin-block-start: 58px;
+}
+
+.account {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
+.logo {
+	display: grid;
+	flex: none;
+	place-items: center;
+	inline-size: 34px;
+	block-size: 34px;
+	border-radius: 10px;
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.who {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.who h3 {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.who p,
+.under,
+.legend,
+.note {
+	color: var(--semantic-color-text-secondary);
+	font-size: 12px;
+}
+
+.chip {
+	padding: 1px 7px;
+	border-radius: 999px;
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+	color: var(--semantic-color-text-secondary);
+	font-size: 11px;
+	font-weight: 500;
+}
+
+.plan {
+	text-transform: capitalize;
+}
+
+.balance {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+}
+
+.balance strong {
+	font-size: 20px;
+	font-variant-numeric: tabular-nums;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+.balance span {
+	color: var(--semantic-color-text-secondary);
+	font-size: 12px;
+}
+
+.problem {
+	padding: 7px 10px;
+	border-radius: 8px;
+	background: var(--semantic-color-background-fill-secondary-warning);
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+	font-size: 12px;
+}
+
+.group {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.group h4 {
+	color: var(--semantic-color-text-secondary);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.meter {
+	--usage-fill: var(--usage-ok);
+
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.meter[data-level="warn"] {
+	--usage-fill: var(--usage-warn);
+}
+
+.meter[data-level="high"] {
+	--usage-fill: var(--usage-high);
+}
+
+.line,
+.under,
+.fact {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.line strong,
+.fact strong {
+	font-variant-numeric: tabular-nums;
+	font-weight: 600;
+}
+
+.bar {
+	position: relative;
+	block-size: 8px;
+	border-radius: 999px;
+	background: var(--usage-track);
+}
+
+.fill {
+	display: block;
+	block-size: 100%;
+	border-radius: 999px;
+	background: linear-gradient(90deg, color-mix(in oklab, var(--usage-fill) 70%, transparent), var(--usage-fill));
+	transition: inline-size 600ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.tick {
+	position: absolute;
+	inset-block: -3px;
+	inline-size: 2px;
+	margin-inline-start: -1px;
+	border-radius: 2px;
+	background: var(--semantic-color-text-primary);
+	box-shadow: 0 0 0 2px var(--semantic-color-background-surface);
+}
+
+.meter[data-level="warn"] .forecast {
+	color: var(--semantic-color-text-warning);
+	font-weight: 500;
+}
+
+.meter[data-level="high"] .forecast {
+	color: var(--semantic-color-text-negative);
+	font-weight: 500;
+}
+
+.fact span {
+	color: var(--semantic-color-text-secondary);
+}
+
+.legend {
+	padding-inline: 4px;
+}
+
+.silent {
+	padding-inline: 4px;
+	color: var(--semantic-color-text-secondary);
+	font-size: 12px;
+}
+
+.silent summary {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	cursor: pointer;
+	list-style: none;
+}
+
+.fold {
+	transition: rotate 120ms ease;
+	rotate: -90deg;
+}
+
+.silent[open] .fold {
+	rotate: none;
+}
+
+.silent ul {
+	display: grid;
+	gap: 8px;
+	padding: 8px 0 0 4px;
+	list-style: none;
+}
+
+.silent li {
+	display: grid;
+	grid-template-columns: 14px auto 1fr;
+	align-items: baseline;
+	gap: 8px;
+}
+
+.silent li strong {
+	color: var(--semantic-color-text-primary);
+	font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.arc,
+	.fill,
+	.dock,
+	.fold {
+		transition: none;
+	}
+
+	.turning {
+		animation: none;
+	}
+}

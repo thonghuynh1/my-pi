@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { bindBridgeRegistry, claudeCloneConfig, fallbackBridgeModels, relabelForBridge } from "../lib/claude-providers.ts";
-import type { ClaudeProfile } from "../lib/claude-profiles.ts";
+import type { ClaudeProfile } from "../../pi-roam/usage/core/claude-profiles.ts";
 
 const ACTIVE = Symbol.for("claude-bridge:activeStreamSimple");
 const loggedInDir = mkdtempSync(path.join(tmpdir(), "claude-2-"));

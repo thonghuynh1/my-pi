@@ -23,9 +23,9 @@ agent's interrupt), Ctrl+Shift+C copies, Ctrl+V pastes, and a right click copies
 takes the mouse (agy, Claude Code), hold Shift to select.
 
 **After Rex restarts**, each Antigravity comes back with its own conversation: agy's hooks tell the launcher which one,
-and the launcher starts it again as `agy --conversation <id> --add-dir <hooks>` (Rex's own rule then restores that
-command line by itself). In Rex's `init.lua`, the plain `agy` resume rule must not list `--add-dir`, or Rex brings every
-one back as `agy --continue` first; the `agy --conversation` rule should keep it.
+and the launcher starts it again as `agy --conversation <id> --add-dir <hooks>` (the conversation it is in now, also after a
+new one was started inside with /new or /clear). In Rex's `init.lua`, neither agy resume rule may list `--add-dir`, so Rex
+leaves these terminals to the launcher (its rules would bring back `agy --continue`, or the conversation agy started in).
 
 ## The bridge to Pi
 

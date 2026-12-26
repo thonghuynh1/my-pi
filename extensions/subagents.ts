@@ -1,3 +1,4 @@
+import { limitRule } from "../pi-roam/subagent-default/core/rule.ts";
 import { registerBackgroundCacheWarming, subagentExpectsContinuation } from "./lib/background-cache-warming.ts";
 import * as fs from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -367,7 +368,7 @@ const SubagentParams = Type.Object({
 	cwd: Type.Optional(Type.String({ description: "Working directory for the subagent. Defaults to the current cwd." })),
 	model: Type.Optional(
 		Type.String({
-			description: "Optional model override. Use provider/model or a model id in the active provider, optionally followed by :level (for example provider/model:high).",
+			description: "Optional model override. Use provider/model or a model id in the active provider, optionally followed by :level (for example provider/model:high). \"inherit\" is your own model.",
 		}),
 	),
 	timeoutSeconds: Type.Optional(
@@ -1181,7 +1182,7 @@ export function selectSubagentModel(
 	modelRegistry: ExtensionContext["modelRegistry"],
 ): ModelSelection {
 	const trimmedRequestedModel = requestedModel?.trim();
-	if (!trimmedRequestedModel) {
+	if (!trimmedRequestedModel || trimmedRequestedModel === INHERIT_MODEL_CHOICE) {
 		return { model: inheritedModel ?? undefined, usedFallback: false };
 	}
 	const modelIdValue = splitModelThinking(trimmedRequestedModel).model;
@@ -2557,6 +2558,10 @@ Optional results will be delivered later. Continue independent work; do not poll
 		"If you delegate, do it before reading that material yourself. Children research and verify; you keep the design calls and every edit.",
 		"Children see none of this conversation and have no MCP/extension tools: give the goal, known facts and paths, constraints, and the report you want. explore cannot run commands; use shell when the child needs git, builds, or tests.",
 		"Treat child reports as leads: check the claims you rely on against the code before acting on them or writing them into an answer, plan, or document.",
+		limitRule({
+			goOn: "start a new child with model: \"inherit\" (your own model), giving it the task and what the failed one reported.",
+			next: "pass model: \"inherit\".",
+		}),
 	];
 
 	function buildSubagentToolDef(enabled: boolean) {

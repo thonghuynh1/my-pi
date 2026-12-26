@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { readJson, writeAtomicJson } from "../lib/durable-jobs.ts";
 
-const worker = fileURLToPath(new URL("../lib/background-job-worker.mjs", import.meta.url));
+const worker = fileURLToPath(new URL("../../pi-roam/background-jobs/core/supervisor.mjs", import.meta.url));
 const host = fileURLToPath(new URL("./fixtures/durable-background-host.mjs", import.meta.url));
 async function runNode(args: string[]): Promise<number | null> {
   return new Promise((resolve, reject) => {

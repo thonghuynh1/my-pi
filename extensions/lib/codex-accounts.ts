@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { formatModelRef, type ModelRef, parseModelRef, readSubagentDefault, writeSubagentDefault } from "../../pi-roam/subagent-default/core/model-ref.ts";
 
 // Pi has one built-in Codex provider (`openai-codex`) with one auth.json slot.
 // Extra ChatGPT accounts become clone providers (`codex-2`, `codex-3`, ...),
@@ -184,26 +185,8 @@ export async function removeSlotLogin(authFile: string, provider: string): Promi
 
 // ---- roles ----------------------------------------------------------------
 
-export interface ModelRef {
-  provider: string;
-  model: string;
-  thinking?: string;
-}
-
-export function parseModelRef(value: string | undefined): ModelRef | undefined {
-  const trimmed = value?.trim();
-  if (!trimmed || trimmed === "inherit") return undefined;
-  const slash = trimmed.indexOf("/");
-  if (slash <= 0) return undefined;
-  const provider = trimmed.slice(0, slash);
-  const rest = trimmed.slice(slash + 1);
-  const colon = rest.lastIndexOf(":");
-  return colon > 0 ? { provider, model: rest.slice(0, colon), thinking: rest.slice(colon + 1) } : { provider, model: rest };
-}
-
-export function formatModelRef(ref: ModelRef): string {
-  return `${ref.provider}/${ref.model}${ref.thinking ? `:${ref.thinking}` : ""}`;
-}
+// The model setting is shared with the Pi Roam plugin: the code lives in pi-roam/subagent-default/core/.
+export { formatModelRef, type ModelRef, parseModelRef, readSubagentDefault, writeSubagentDefault };
 
 // Moving a role to another account keeps its model and thinking level when
 // they are already Codex; otherwise it borrows the other role's Codex model.
@@ -227,17 +210,6 @@ export function readMainDefault(settingsFile: string): ModelRef | undefined {
 export function writeMainDefault(settingsFile: string, ref: ModelRef): void {
   const settings = readJson(settingsFile);
   writeJson(settingsFile, { ...settings, defaultProvider: ref.provider, defaultModel: ref.model });
-}
-
-export function readSubagentDefault(subagentModelsFile: string): ModelRef | undefined {
-  const subagents = readJson(subagentModelsFile).subagents;
-  return isRecord(subagents) && typeof subagents.default === "string" ? parseModelRef(subagents.default) : undefined;
-}
-
-export function writeSubagentDefault(subagentModelsFile: string, ref: ModelRef): void {
-  const config = readJson(subagentModelsFile);
-  const subagents = isRecord(config.subagents) ? config.subagents : {};
-  writeJson(subagentModelsFile, { ...config, subagents: { ...subagents, default: formatModelRef(ref) } });
 }
 
 // Models-store snapshot of the built-in Codex catalog (Pi refreshes it from the

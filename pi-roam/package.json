@@ -2,6 +2,6 @@
 	"name": "my-pi-roam-plugins",
 	"private": true,
 	"description": "Pi Roam plugins of my-pi: install this folder on each computer (pi-roam plugin install <clone>/pi-roam).",
-	"workspaces": ["agent-launcher", "cockpit", "file-tools", "orca-sidebar", "workspaces"],
-	"chord": { "plugins": ["agent-launcher", "cockpit", "file-tools", "orca-sidebar", "workspaces"] }
+	"workspaces": ["agent-launcher", "background-jobs", "cockpit", "file-tools", "orca-sidebar", "subagent-default", "workspaces"],
+	"chord": { "plugins": ["agent-launcher", "background-jobs", "cockpit", "file-tools", "orca-sidebar", "subagent-default", "workspaces"] }
 }

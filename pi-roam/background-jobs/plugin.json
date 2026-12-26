@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "tp.background-jobs",
+	"version": "0.1.0",
+	"title": "Background jobs",
+	"description": "Gives a session's agent bg_run: a long command runs on this computer while you go on chatting, outlives Pi, and its result comes back as a message.",
+	"requires": ["pi.control", "pi.environments", "pi.harness", "pi.sessions"]
+}

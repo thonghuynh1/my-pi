@@ -1,0 +1,59 @@
+// Bringing each Antigravity back with its own conversation after Rex restarts. Rex starts a terminal's program again from
+// its command line, and agy's never holds its conversation: Rex's rule for it runs `agy --continue`, the latest, in
+// every terminal. So agy's hooks tell the launcher each terminal's conversation, the user's init.lua leaves the
+// launcher's agy (they have --add-dir) to it, and once Rex has restarted (its start time moved), each of them found at
+// its shell is started again as `agy --conversation <id> --add-dir <its hooks>`: from then on Rex's own rule for that
+// command line brings it back by itself.
+
+import type { Found } from "./detect.ts";
+
+/** How long after Rex restarted a terminal may still be resumed, and how many looks its shell must show first. */
+const WITHIN_MS = 2 * 60_000;
+const STEADY = 2;
+
+/** Whether `text` is an agy conversation id (a UUID, as agy writes them). */
+export function isConversationId(text: unknown): text is string {
+	return typeof text === "string" && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(text);
+}
+
+/** The line typed into a terminal's shell to bring its agy back: its conversation, its hooks folder. */
+export function resumeLine(conversation: string, hooks: string): string {
+	if (!isConversationId(conversation)) throw new Error("agent launcher: not a conversation id");
+	if (hooks.includes("'")) throw new Error("agent launcher: the hooks folder can't be quoted");
+	return `agy --conversation ${conversation} --add-dir '${hooks}'`;
+}
+
+/** The terminals waiting to be resumed since Rex restarted, and what each look of their screens does. */
+export class Resumes {
+	readonly #waiting = new Map<string, { since: number; shells: number }>();
+
+	/** Rex restarted: `terminals` (agy with a known conversation) wait for their shells. */
+	restarted(terminals: Iterable<string>, now: number): void {
+		for (const terminal of terminals) this.#waiting.set(terminal, { since: now, shells: 0 });
+	}
+
+	has(terminal: string): boolean {
+		return this.#waiting.has(terminal);
+	}
+
+	/**
+	 * What a look of `terminal`'s screen says to do: `type` the resume line (its shell showed, steady), `wait`, or `drop`
+	 * it (an agent showed instead, as Rex or the person started one, or too long went by).
+	 */
+	saw(terminal: string, found: Found, now: number): "type" | "wait" | "drop" {
+		const waiting = this.#waiting.get(terminal);
+		if (waiting === undefined) return "drop";
+		if (now - waiting.since > WITHIN_MS || found !== "shell") {
+			this.#waiting.delete(terminal);
+			return "drop";
+		}
+		waiting.shells += 1;
+		if (waiting.shells < STEADY) return "wait";
+		this.#waiting.delete(terminal);
+		return "type";
+	}
+
+	forget(terminal: string): void {
+		this.#waiting.delete(terminal);
+	}
+}

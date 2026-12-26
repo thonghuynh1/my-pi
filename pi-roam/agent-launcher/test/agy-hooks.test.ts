@@ -28,14 +28,15 @@ it("writes hooks.json naming each wrapper by its whole path, a .cmd on Windows a
 });
 
 it("tells Pi a turn started and settled, and answers agy even when Pi is away", async () => {
-	const calls: { auth?: string; state: string }[] = [];
+	const calls: { auth?: string; state: string; conversation?: string }[] = [];
 	const server = createServer((request, response) => {
 		let body = "";
 		request.on("data", (chunk) => {
 			body += chunk;
 		});
 		request.on("end", () => {
-			calls.push({ auth: request.headers.authorization, state: JSON.parse(body).params.arguments.state });
+			const { state, conversation } = JSON.parse(body).params.arguments;
+			calls.push({ auth: request.headers.authorization, state, ...(conversation ? { conversation } : {}) });
 			response.writeHead(200, { "content-type": "application/json" }).end("{}");
 		});
 	});
@@ -60,8 +61,8 @@ it("tells Pi a turn started and settled, and answers agy even when Pi is away", 
 		assert.equal(await run("PreInvocation", "block:01ab"), "{}");
 		assert.equal(await run("Stop", "block:01ab"), '{"decision":""}');
 		assert.deepEqual(calls, [
-			{ auth: "Bearer KEY", state: "working" },
-			{ auth: "Bearer KEY", state: "done" },
+			{ auth: "Bearer KEY", state: "working", conversation: "c1" },
+			{ auth: "Bearer KEY", state: "done", conversation: "c1" },
 		]);
 		const last = JSON.parse(await readFile(join(home, ".pi-agent-launcher", "hooks", "01ab", "last-hook.json"), "utf8"));
 		assert.deepEqual([last.event, last.state, last.told], ["Stop", "done", true]);

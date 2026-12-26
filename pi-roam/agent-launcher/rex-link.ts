@@ -125,6 +125,12 @@ export class RexLink {
 		});
 	}
 
+	/** When the Rex server started: it moves when Rex restarts, and its terminals' programs with it. */
+	async started(): Promise<string> {
+		const { started_at } = await (await this.control()).call<{ started_at?: string }>("server.status");
+		return started_at ?? "";
+	}
+
 	/** Closes `terminal`, its program with it. */
 	async close(terminal: string): Promise<void> {
 		const row = await this.find(terminal);

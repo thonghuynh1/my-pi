@@ -16,7 +16,7 @@ import { RexTerminal } from "./contract.ts";
 import { agentLauncherPlugin } from "./plugin.ts";
 
 export const LaunchedStore = agentLauncherPlugin.local("store", {
-	version: 3,
+	version: 4,
 	params: {},
 	members: {
 		launched: queries(obj({ session: SessionId, terminal: RexTerminal }), { all: obj({}) }),
@@ -25,6 +25,12 @@ export const LaunchedStore = agentLauncherPlugin.local("store", {
 		/** The bridge's keys, one per terminal, kept as their hashes. */
 		keys: queries(obj({ terminal: RexTerminal, hash: str() }), { all: obj({}) }),
 		key: method(obj({ terminal: RexTerminal, hash: str() })),
+		/** Each agy's conversation, as its hooks told it: what brings it back after Rex restarts (resume.ts). */
+		conversations: queries(obj({ terminal: RexTerminal, conversation: str() }), { all: obj({}) }),
+		conversation: method(obj({ terminal: RexTerminal, conversation: str() })),
+		/** Facts the watch keeps across restarts: `rex-started`, when the Rex server it saw last started. */
+		facts: queries(obj({ name: str(), value: str() }), { all: obj({}) }),
+		fact: method(obj({ name: str(), value: str() })),
 		keep: method(obj({ session: SessionId, terminal: RexTerminal, shell: bool() })),
 		forget: method(obj({ terminal: RexTerminal })),
 	},
@@ -51,13 +57,47 @@ const Keys = agentLauncherPlugin.table("keys", {
 	key: ["terminal"],
 });
 
+const Conversations = agentLauncherPlugin.table("conversations", {
+	version: 1,
+	columns: { terminal: str<RexTerminal>(), conversation: str() },
+	key: ["terminal"],
+});
+
+const Facts = agentLauncherPlugin.table("facts", {
+	version: 1,
+	columns: { name: str(), value: str() },
+	key: ["name"],
+});
+
 /** Serves `LaunchedStore` on `host`. */
 export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(LaunchedStore, (_params, self) => {
 		const kept = self.table(Kept);
 		const shells = self.table(Shells);
 		const keys = self.table(Keys);
+		const conversations = self.table(Conversations);
+		const facts = self.table(Facts);
 		return {
+			conversations: self.queries(
+				conversations,
+				{ map: ({ terminal, conversation }) => ({ terminal, conversation }), reads: ["terminal", "conversation"] },
+				{ all: (_args: Record<never, never>) => query(Conversations) },
+			),
+			conversation: (row, ctx) =>
+				self.tx(async (tx) => {
+					tx.put(conversations, row);
+					return null;
+				}, ctx),
+			facts: self.queries(
+				facts,
+				{ map: ({ name, value }) => ({ name, value }), reads: ["name", "value"] },
+				{ all: (_args: Record<never, never>) => query(Facts) },
+			),
+			fact: (row, ctx) =>
+				self.tx(async (tx) => {
+					tx.put(facts, row);
+					return null;
+				}, ctx),
 			launched: self.queries(
 				kept,
 				{ map: ({ session, terminal }) => ({ session, terminal }), reads: ["session", "terminal"] },
@@ -89,6 +129,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.delete(kept, { terminal });
 					tx.delete(shells, { terminal });
 					tx.delete(keys, { terminal });
+					tx.delete(conversations, { terminal });
 					return null;
 				}, ctx),
 		};

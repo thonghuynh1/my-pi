@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- Each Antigravity comes back with its own conversation after Rex restarts (Rex brought every one back as the latest, `agy --continue`, and without its hooks): agy's hooks tell the launcher its conversation, and once Rex has restarted the launcher starts each again as `agy --conversation <id> --add-dir <hooks>`, which Rex then restores by itself. Needs `--add-dir` left out of init.lua's plain `agy` resume rule (see README).
 - A terminal shown in Pi draws its last screen at once, dimmed, while it connects (kept in memory and in ~/.pi-agent-launcher/screens/, gone with the terminal; week-old files pruned), and connects without waiting for its fonts.
 - A terminal shown in Pi opens faster and stays connected while hidden: switching to another project or session and back shows it at once (kept 10 minutes, up to 6), where it said "Connecting to Rex" each time; a new view starts its two Rex connections at once.
 - A terminal shown in Pi stays dark when Rex runs a light theme (Rex follows Windows light mode): Rex's colors are taken only when they are dark, so agents drawn for a dark ground aren't left on white.

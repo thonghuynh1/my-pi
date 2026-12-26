@@ -22,6 +22,11 @@ Pi's computer (`rex server install --user` starts it at sign-in).
 agent's interrupt), Ctrl+Shift+C copies, Ctrl+V pastes, and a right click copies the selection or pastes. While an agent
 takes the mouse (agy, Claude Code), hold Shift to select.
 
+**After Rex restarts**, each Antigravity comes back with its own conversation: agy's hooks tell the launcher which one,
+and the launcher starts it again as `agy --conversation <id> --add-dir <hooks>` (Rex's own rule then restores that
+command line by itself). In Rex's `init.lua`, the plain `agy` resume rule must not list `--add-dir`, or Rex brings every
+one back as `agy --continue` first; the `agy --conversation` rule should keep it.
+
 ## The bridge to Pi
 
 The agents the launcher starts can use Pi through an MCP server, `/x/tp.agent-launcher/mcp` (Streamable HTTP, on

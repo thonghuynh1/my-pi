@@ -20,7 +20,8 @@ import {
 	untilAborted,
 } from "@earendil-works/pi-roam/v1";
 import { matchesHash } from "@earendil-works/pi-roam/v1/server";
-import { dropFiles, pruneFiles } from "./bridge-files.ts";
+import { dropFiles, hooksFolderOf, pruneFiles } from "./bridge-files.ts";
+import { isConversationId, Resumes, resumeLine } from "./resume.ts";
 import { screens } from "./screens.ts";
 import { Launched, RexTerminal, RunningAgent } from "./contract.ts";
 import { detect } from "./detect.ts";
@@ -43,6 +44,8 @@ export const AgentWatch = agentLauncherPlugin.local("watch", {
 		holds: method(obj({ token: str() }), obj({ held: bool() })),
 		/** The agent holding `token` says it is in `state`; `held`: whether the key is a terminal's. */
 		told: method(obj({ token: str(), state: oneOf("working", "needs", "done", "idle") }), obj({ held: bool() })),
+		/** The conversation of the agent holding `token` (agy's hooks), kept to resume it after Rex restarts. */
+		conversation: method(obj({ token: str(), id: str() }), obj({ held: bool() })),
 		/** The agent holding `token`: its terminal, session and name (all empty: no agent the watch follows). */
 		whose: method(obj({ token: str() }), obj({ terminal: str(), session: str(), name: str() })),
 		/** The agents running in `session`. */
@@ -56,7 +59,7 @@ type Watched = {
 	readonly session: SessionId;
 	/** A plain shell: idle, its prompt no end of an agent. */
 	readonly shell: boolean;
-	readonly track: Track;
+	track: Track;
 	/** The screen looked at last. */
 	screen: string;
 	since: EpochMs;
@@ -73,6 +76,11 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 		const watched = new Map<RexTerminal, Watched>();
 		/** The bridge key's hash of each terminal that has one. */
 		const keys = new Map<RexTerminal, string>();
+		/** Each agy's conversation (resume.ts), and the terminals waiting to be resumed since Rex restarted. */
+		const conversations = new Map<RexTerminal, string>();
+		const resumes = new Resumes();
+		/** When the Rex server last seen started; undefined until read from the store. */
+		let rexStarted: string | undefined;
 		const holder = (token: string) => [...keys].find(([, hash]) => matchesHash(token, hash))?.[0];
 		const add = (session: SessionId, terminal: RexTerminal, shell: boolean, name = "") => {
 			if (!watched.has(terminal))
@@ -95,6 +103,8 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 		const forget = async (terminal: RexTerminal, ctx: Context) => {
 			watched.delete(terminal);
 			keys.delete(terminal);
+			conversations.delete(terminal);
+			resumes.forget(terminal);
 			await store.forget({ terminal }, ctx);
 			await dropFiles(terminal);
 			await screens.drop(terminal).catch(() => undefined);
@@ -104,6 +114,21 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			// Rex away: nothing is known, so nothing is forgotten.
 			const rows = await link.list().catch(() => undefined);
 			if (rows === undefined) return;
+			// Rex restarted (its start time moved): its terminals' programs started again, agy as the latest conversation
+			// or not at all; each agy with a known conversation is brought back with its own once its shell shows.
+			const started = await link.started().catch(() => "");
+			if (started !== "" && started !== rexStarted) {
+				if (rexStarted !== undefined && rexStarted !== "") {
+					const again = [...conversations.keys()].filter((terminal) => watched.get(terminal)?.shell === false);
+					for (const terminal of again) {
+						const agent = watched.get(terminal);
+						if (agent !== undefined) agent.track = new Track();
+					}
+					resumes.restarted(again, Date.now());
+				}
+				rexStarted = started;
+				await store.fact({ name: "rex-started", value: started }, ctx);
+			}
 			for (const [terminal, agent] of watched) {
 				const row = rows.find((each) => each.terminal === terminal);
 				if (row === undefined) {
@@ -114,6 +139,17 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 				if (screen === undefined) continue;
 				agent.name = agent.name || row.name || "Agent";
 				if (agent.shell) continue;
+				if (resumes.has(terminal)) {
+					const step = resumes.saw(terminal, detect(screen.title, screen.lines), Date.now());
+					const conversation = conversations.get(terminal);
+					if (step === "wait") continue;
+					if (step === "type" && conversation !== undefined) {
+						await link
+							.send(terminal, resumeLine(conversation, hooksFolderOf(terminal)))
+							.catch((error: unknown) => reportError("agent launcher: an Antigravity was not resumed", error));
+						continue;
+					}
+				}
 				const text = screen.lines.join("\n");
 				if (text === agent.screen && !agent.settling) continue;
 				const moved = text !== agent.screen;
@@ -131,6 +167,9 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 		};
 		self.onLive(async (ctx) => {
 			for (const { terminal, hash } of (await store.keys.all.page({}, 500, ctx)).items) keys.set(terminal, hash);
+			for (const { terminal, conversation } of (await store.conversations.all.page({}, 500, ctx)).items)
+				conversations.set(terminal, conversation);
+			rexStarted = (await store.facts.all.page({}, 50, ctx)).items.find(({ name }) => name === "rex-started")?.value ?? "";
 			await screens.prune().catch(() => undefined);
 			await pruneFiles(new Set(keys.keys())).catch((error: unknown) =>
 				reportError("agent launcher: old bridge keys were not removed", error),
@@ -192,6 +231,15 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 				if (state !== before) {
 					agent.since = epochNow();
 					tell();
+				}
+				return { held: true };
+			},
+			conversation: async ({ token, id }, ctx) => {
+				const terminal = holder(token);
+				if (terminal === undefined || !watched.has(terminal)) return { held: false };
+				if (isConversationId(id) && conversations.get(terminal) !== id) {
+					conversations.set(terminal, id);
+					await store.conversation({ terminal, conversation: id }, ctx);
 				}
 				return { held: true };
 			},

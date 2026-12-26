@@ -17,6 +17,7 @@ import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { readChat } from "./bridge-chat.ts";
 import { keepAgyEntry, PI_EXTENSION, SHIM, writeShim } from "./bridge-files.ts";
 import { agentLauncherPlugin } from "./plugin.ts";
+import { isConversationId } from "./resume.ts";
 import { toMain } from "./talk.ts";
 import type { AgentState } from "./track.ts";
 import { AgentWatch } from "./watch.ts";
@@ -31,6 +32,8 @@ const STATES = { working: "working", needs_you: "needs", done: "done" } as const
 /** What the calling agent's terminal can do in Pi; each answers false once the key is no terminal's. */
 export type Caller = {
 	status(state: AgentState): Promise<boolean>;
+	/** The agent's conversation, which brings it back after Rex restarts (agy's hooks send it with their state). */
+	conversation(id: string): Promise<boolean>;
 	tellMain(text: string): Promise<boolean>;
 	/** The session's newest chat messages, oldest first; undefined once the key is no terminal's. */
 	readChat(limit: number): Promise<readonly { author: string; text: string }[] | undefined>;
@@ -60,6 +63,8 @@ const TOOLS: Readonly<Record<string, Tool>> = {
 		run: async (args, caller) => {
 			const state = STATES[args.state as keyof typeof STATES];
 			if (state === undefined) return [`state must be one of ${Object.keys(STATES).join(", ")}`, true];
+			// Not in the schema: only the launcher's hooks send it.
+			if (isConversationId(args.conversation)) await caller.conversation(args.conversation);
 			return (await caller.status(state)) ? [`Pi shows you as ${String(args.state)}.`, false] : GONE;
 		},
 	},
@@ -156,6 +161,7 @@ export function serveBridge(host: FacetHost<PiRoamPrincipal>): void {
 						const body = (await request.json()) as Rpc | null | (Rpc | null)[];
 						const caller: Caller = {
 							status: async (state) => (await watch.told({ token, state }, ctx)).held,
+							conversation: async (id) => (await watch.conversation({ token, id }, ctx)).held,
 							tellMain: async (text) => {
 								// The session and name are the key's, never the request's.
 								const { session, name } = await watch.whose({ token }, ctx);

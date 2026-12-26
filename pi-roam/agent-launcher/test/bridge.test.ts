@@ -7,6 +7,7 @@ import type { AgentState } from "../track.ts";
 const URL = "http://127.0.0.1:8799/x/tp.agent-launcher/mcp";
 const told: AgentState[] = [];
 const toldMain: string[] = [];
+const conversations: string[] = [];
 const tell: Caller = {
 	status: async (state) => {
 		told.push(state);
@@ -17,6 +18,10 @@ const tell: Caller = {
 		return true;
 	},
 	readChat: async (limit) => [{ author: "Me", text: `read ${limit}` }],
+	conversation: async (id) => {
+		conversations.push(id);
+		return true;
+	},
 };
 
 it("answers initialize with the client's protocol and lists pi_status", async () => {
@@ -45,7 +50,7 @@ it("tells the state a pi_status call names, and refuses one it does not know", a
 	assert.deepEqual(told, ["needs", "done"]);
 	const gone = (await answer(
 		{ id: 4, method: "tools/call", params: { name: "pi_status", arguments: { state: "working" } } },
-		{ status: async () => false, tellMain: async () => false, readChat: async () => undefined },
+		{ status: async () => false, tellMain: async () => false, readChat: async () => undefined, conversation: async () => false },
 	)) as { result: { isError: boolean } };
 	assert.equal(gone.result.isError, true);
 });
@@ -170,4 +175,13 @@ it("lets a told agent's screen show it waiting on a person mid-turn, and going o
 	track.told("done");
 	track.take("needs");
 	assert.equal(track.state, "done");
+});
+
+it("keeps the conversation agy's hooks send with pi_status, and only a real one", async () => {
+	conversations.length = 0;
+	const call = (args: object) => answer({ id: 9, method: "tools/call", params: { name: "pi_status", arguments: args } }, tell);
+	await call({ state: "done", conversation: "79f2524b-d7ba-40ef-94d3-aac7c615cfb3" });
+	await call({ state: "done", conversation: "not-an-id; rm -rf" });
+	await call({ state: "working" });
+	assert.deepEqual(conversations, ["79f2524b-d7ba-40ef-94d3-aac7c615cfb3"]);
 });

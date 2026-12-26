@@ -131,6 +131,11 @@ export async function writeHooks(
 	return commands;
 }
 
+/** The folder of `terminal`'s hooks (Antigravity's `--add-dir`). */
+export function hooksFolderOf(terminal: RexTerminal, root = ROOT): string {
+	return join(root, "hooks", idOf(terminal));
+}
+
 /**
  * Writes `terminal`'s Antigravity hooks (tstack's way: `<folder>/.agents/hooks.json`, the folder given to agy with
  * `--add-dir`, so nothing goes in the project): a turn starting, a turn settled. Answers the folder.

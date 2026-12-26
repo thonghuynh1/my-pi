@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- A terminal shown in Pi opens faster and stays connected while hidden: switching to another project or session and back shows it at once (kept 10 minutes, up to 6), where it said "Connecting to Rex" each time; a new view starts its two Rex connections at once.
 - A terminal shown in Pi stays dark when Rex runs a light theme (Rex follows Windows light mode): Rex's colors are taken only when they are dark, so agents drawn for a dark ground aren't left on white.
 - Copy and paste in a terminal shown in Pi, as Windows Terminal does: Ctrl+C copies the selection (and is still the interrupt with none), Ctrl+Shift+C copies, Ctrl+V pastes, a right click copies the selection or pastes. Shift+drag selects while an agent takes the mouse.
 - An agent telling its state still shows "needs you" when its screen asks for an approval mid-turn, and working again after.

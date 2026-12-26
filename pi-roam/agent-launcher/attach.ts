@@ -1,6 +1,6 @@
 // The attach socket (`/x/tp.agent-launcher/attach/<terminal>`): a page's live view of one Rex terminal, for a Pi owner
 // only. It opens its own control connection to Rex, attaches it to the terminal's session, takes a ticket and opens the
-// terminal's data stream. The stream starts with a snapshot in Ghostty's format, which the page's terminal can't read, so
+// terminal's data stream; both connections start at once, since each starts a `rex` process, most of the wait. The stream starts with a snapshot in Ghostty's format, which the page's terminal can't read, so
 // the screen is drawn once from `terminal.format` instead; from then on the program's output goes through as it comes.
 //
 // To the page: binary messages are output; text messages are JSON, `{ t: "init", vt }`, `{ t: "resize", cols, rows }`,
@@ -61,19 +61,34 @@ export function serveAttach(host: FacetHost<PiRoamPrincipal>, link: RexLink): vo
 async function attach(socket: WebSocketHandle, request: HttpRequest, link: RexLink, ctx: Ctx): Promise<void> {
 	const named = request.params.terminal;
 	if (named === undefined || checkValue(RexTerminal, named) !== undefined) return socket.close(CLOSE_GONE, "gone");
-	if (!(await isOwner(ctx))) return socket.close(CLOSE_FORBIDDEN, "forbidden");
-	const row = await link.find(named);
-	if (row === undefined) return socket.close(CLOSE_GONE, "gone");
-	const { session, terminal } = row;
-
-	const control = await RexControl.open("pi-agent-launcher-view");
+	// The view's two connections to Rex each start a `rex` process, most of the wait: both start at once, first.
+	const opening = RexControl.open("pi-agent-launcher-view");
+	opening.catch(() => undefined);
 	const data = rexSocket("/api/data", "rex.data.terminal.v1");
+	const opened = new Promise<void>((resolve, reject) => {
+		data.once("open", () => resolve());
+		data.once("error", reject);
+	});
+	opened.catch(() => undefined);
 	const end = () => {
-		control.close();
+		opening.then((control) => control.close()).catch(() => undefined);
 		if (data.readyState === data.OPEN || data.readyState === data.CONNECTING) data.close(1000);
 	};
 	socket.once("close", end);
+	if (!(await isOwner(ctx))) {
+		end();
+		return socket.close(CLOSE_FORBIDDEN, "forbidden");
+	}
+	const row = await link.find(named);
+	if (row === undefined) {
+		end();
+		return socket.close(CLOSE_GONE, "gone");
+	}
+	const { session, terminal } = row;
+	let control: RexControl;
 	try {
+		control = await opening;
+		// Rex gives a terminal's stream only to a connection attached to its session.
 		await control.call("session.attach", { session_id: session });
 		const { ticket } = await control.call<{ ticket: string }>("data.connect", {
 			session_id: session,
@@ -81,10 +96,7 @@ async function attach(socket: WebSocketHandle, request: HttpRequest, link: RexLi
 			data_ref_id: "terminal",
 			subprotocol: "rex.data.terminal.v1",
 		});
-		await new Promise<void>((resolve, reject) => {
-			data.once("open", () => resolve());
-			data.once("error", reject);
-		});
+		await opened;
 		data.send(helloOf(ticket));
 	} catch (error) {
 		end();

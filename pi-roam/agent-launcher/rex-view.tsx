@@ -78,6 +78,28 @@ function answerNothing(term: Terminal): void {
 	for (const osc of [4, 10, 11, 12, 17, 19, 104]) parser.registerOscHandler(osc, (data) => data.includes("?"));
 }
 
+/**
+ * How long a hidden view (another project or session shown) keeps its terminal connected, and how many do: showing it
+ * again is then instant, where a new view waits for Rex's helper process and the whole screen.
+ */
+const KEEP_MS = 10 * 60_000;
+const KEEP_MAX = 6;
+
+/** A terminal's view, kept while hidden. */
+type Kept = {
+	/** Where its status goes: the view showing it; nowhere while hidden. */
+	report: (status: Status) => void;
+	status: Status;
+	/** The showing view's way to ask for the socket. */
+	attach: () => Promise<{ kind: string; value?: { url: string }; error?: unknown }>;
+	hidden: boolean;
+	show(box: HTMLDivElement): void;
+	hide(): void;
+	dispose(): void;
+};
+
+const kept = new Map<RexTerminal, Kept>();
+
 export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }) {
 	const { t } = useMessages(messages);
 	const hold = useHeld(RexTerminals, {}, NO_READ);
@@ -95,7 +117,32 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 	useEffect(() => {
 		const element = box.current;
 		if (!ready || element === null) return;
+		const known = kept.get(terminal);
+		if (known !== undefined) {
+			known.attach = attach as Kept["attach"];
+			known.report = setStatus;
+			known.show(element);
+			return () => known.hide();
+		}
 		addStyle();
+		// The terminal lives in a host of its own, moved between the views that show it (see Kept).
+		const host = document.createElement("div");
+		host.className = styles.rexHost ?? "";
+		element.append(host);
+		const view: Kept = {
+			report: setStatus,
+			status: { kind: "connecting" },
+			attach: attach as Kept["attach"],
+			hidden: false,
+			show,
+			hide,
+			dispose,
+		};
+		kept.set(terminal, view);
+		const say = (status: Status) => {
+			view.status = status;
+			view.report(status);
+		};
 		// A terminal's own colors, never the page's: Rex sends them only where they aren't its built-in ones, and a light
 		// page's text would be dark on the terminal's dark ground.
 		const term = new Terminal({
@@ -133,10 +180,10 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				})
 				.catch(() => {});
 		};
-		element.addEventListener("contextmenu", rightClick);
+		host.addEventListener("contextmenu", rightClick);
 		const fit = new FitAddon();
 		term.loadAddon(fit);
-		term.open(element);
+		term.open(host);
 		// Drawn on a canvas: xterm's DOM renderer styles its cells and colors with `<style>` elements, which Pi's page
 		// drops (its CSP), leaving the text in the page's color. Without WebGL the DOM renderer is what remains.
 		let webgl: WebglAddon | undefined;
@@ -173,6 +220,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			if (term.cols !== theirs.cols || term.rows !== theirs.rows) term.resize(theirs.cols, theirs.rows);
 		};
 		const refit = () => {
+			if (view.hidden) return;
 			// Asked anew at the usual font: Rex answers with the size that applies.
 			theirs = undefined;
 			term.options.fontSize = FONT_SIZE;
@@ -185,14 +233,15 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		};
 		const observer = new ResizeObserver(refit);
 		observer.observe(element);
+		let expiry: ReturnType<typeof setTimeout> | undefined;
 		const typed = term.onData((data) => {
 			if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: "in", d: data }));
 		});
 		const connect = async () => {
-			const answer = await attach();
+			const answer = await view.attach();
 			if (stopped) return;
-			if (answer.kind !== "done") {
-				setStatus({ kind: "said", text: "error" in answer ? String(answer.error) : t("noTerminals") });
+			if (answer.kind !== "done" || answer.value === undefined) {
+				say({ kind: "said", text: "error" in answer ? String(answer.error) : t("noTerminals") });
 				retry = setTimeout(connect, RETRY_MS * 2);
 				return;
 			}
@@ -218,7 +267,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				if (said.t === "init") {
 					term.reset();
 					term.write(said.vt ?? "");
-					setStatus({ kind: "live" });
+					say({ kind: "live" });
 					refit();
 				} else if (said.t === "resize" && typeof said.cols === "number" && typeof said.rows === "number") {
 					if (said.cols !== term.cols || said.rows !== term.rows || theirs !== undefined) {
@@ -228,14 +277,16 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				} else if (said.t === "theme") {
 					// Rex's colors only where they are dark (theme.ts): a light Rex theme leaves agents on white.
 					term.options.theme = { ...term.options.theme, ...themeOf(said) };
-				} else if (said.t === "exit") setStatus({ kind: "said", text: t("exited", String(said.code ?? "")) });
-				else if (said.t === "error") setStatus({ kind: "said", text: said.message ?? t("noTerminals") });
+				} else if (said.t === "exit") say({ kind: "said", text: t("exited", String(said.code ?? "")) });
+				else if (said.t === "error") say({ kind: "said", text: said.message ?? t("noTerminals") });
 			};
 			opened.onclose = ({ code }) => {
 				if (stopped || socket !== opened) return;
-				if (code === CLOSE_GONE) return setStatus({ kind: "said", text: t("gone") });
-				if (code === CLOSE_FORBIDDEN) return setStatus({ kind: "said", text: t("ownersOnly") });
-				setStatus({ kind: "connecting" });
+				// Hidden: nobody to show a new connection to; the next view starts afresh.
+				if (view.hidden) return dispose();
+				if (code === CLOSE_GONE) return say({ kind: "said", text: t("gone") });
+				if (code === CLOSE_FORBIDDEN) return say({ kind: "said", text: t("ownersOnly") });
+				say({ kind: "connecting" });
 				retry = setTimeout(connect, RETRY_MS);
 			};
 		};
@@ -248,15 +299,46 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			refit();
 			void connect();
 		});
-		return () => {
-			stopped = true;
-			clearTimeout(retry);
+		function show(box: HTMLDivElement) {
+			clearTimeout(expiry);
+			view.hidden = false;
+			box.append(host);
 			observer.disconnect();
-			element.removeEventListener("contextmenu", rightClick);
+			observer.observe(box);
+			say(view.status);
+			refit();
+		}
+		function hide() {
+			if (stopped) return;
+			view.hidden = true;
+			view.report = () => undefined;
+			observer.disconnect();
+			host.remove();
+			expiry = setTimeout(dispose, KEEP_MS);
+			// The newest hidden last; past KEEP_MAX the oldest go.
+			kept.delete(terminal);
+			kept.set(terminal, view);
+			let hidden = [...kept.values()].filter((each) => each.hidden).length;
+			for (const each of [...kept.values()])
+				if (hidden > KEEP_MAX && each.hidden) {
+					each.dispose();
+					hidden -= 1;
+				}
+		}
+		function dispose() {
+			if (stopped) return;
+			stopped = true;
+			if (kept.get(terminal) === view) kept.delete(terminal);
+			clearTimeout(retry);
+			clearTimeout(expiry);
+			observer.disconnect();
+			host.removeEventListener("contextmenu", rightClick);
+			host.remove();
 			typed.dispose();
 			socket?.close();
 			term.dispose();
-		};
+		}
+		return () => hide();
 	}, [ready, terminal]);
 	return (
 		<div className={styles.rex} data-rex-terminal={terminal}>

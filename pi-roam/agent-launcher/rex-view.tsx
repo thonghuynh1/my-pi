@@ -284,10 +284,13 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				const buffer = term.buffer.active;
 				const rowIndex = bufferLineNumber - 1;
 				if (rowIndex < 0 || rowIndex >= buffer.length) return callback(undefined);
+				// Bound wrapped-line scan so huge minified/base64 dumps never stall mousemove.
+				const minRow = Math.max(0, rowIndex - 6);
+				const maxRow = Math.min(buffer.length - 1, rowIndex + 6);
 				let first = rowIndex;
-				while (first > 0 && buffer.getLine(first)?.isWrapped) first -= 1;
+				while (first > minRow && buffer.getLine(first)?.isWrapped) first -= 1;
 				let last = rowIndex;
-				while (last + 1 < buffer.length && buffer.getLine(last + 1)?.isWrapped) last += 1;
+				while (last < maxRow && buffer.getLine(last + 1)?.isWrapped) last += 1;
 				const rows: { readonly y: number; readonly offset: number; readonly len: number }[] = [];
 				let combined = "";
 				for (let r = first; r <= last; r += 1) {
@@ -394,36 +397,32 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		let retry: ReturnType<typeof setTimeout> | undefined;
 		let lastSent: { readonly cols: number; readonly rows: number } | undefined;
 		// Drawn on a canvas: xterm's DOM renderer styles its cells and colors with `<style>` elements, which Pi's page
-		// drops (its CSP), leaving the text in the page's color. Dispose WebGL when hidden (detaching a live WebGL canvas
-		// corrupts the glyph texture atlas on Windows/ANGLE) and attach a fresh one once laid out again.
+		// drops (its CSP), leaving the text in the page's color. Keep one WebGL addon for the terminal's life (never
+		// churn contexts inside hide/show or ResizeObserver, which hits Chromium's 16-context cap and freezes the tab);
+		// clear its texture atlas on show/font-change instead so glyphs stay sharp across session switches.
 		let webgl: WebglAddon | undefined;
-		const disposeWebgl = () => {
-			if (webgl === undefined) return;
-			const current = webgl;
-			webgl = undefined;
-			try {
-				current.dispose();
-			} catch {
-				// Already disposed on context loss.
-			}
-		};
-		const ensureWebgl = () => {
-			if (stopped || view.hidden || !isLaidOut(host) || webgl !== undefined) return;
+		let webglLost = 0;
+		const attachWebgl = () => {
+			if (stopped || webgl !== undefined || webglLost >= 2) return;
 			try {
 				const addon = new WebglAddon();
 				addon.onContextLoss(() => {
+					webglLost += 1;
 					addon.dispose();
 					if (webgl === addon) webgl = undefined;
 				});
 				term.loadAddon(addon);
 				webgl = addon;
-				addon.clearTextureAtlas();
-				term.refresh(0, term.rows - 1);
 			} catch {
 				webgl = undefined;
 			}
 		};
-		ensureWebgl();
+		const refreshAtlas = () => {
+			if (stopped || view.hidden) return;
+			webgl?.clearTextureAtlas();
+			term.refresh(0, term.rows - 1);
+		};
+		attachWebgl();
 		const sendSize = () => {
 			if (socket?.readyState !== WebSocket.OPEN) return;
 			if (lastSent !== undefined && lastSent.cols === term.cols && lastSent.rows === term.rows) return;
@@ -455,7 +454,6 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		const viewport = host.querySelector<HTMLElement>(".xterm-viewport");
 		const reclaimOnPointer = () => {
 			stopWheel();
-			ensureWebgl();
 			// Clicking back into Pi Roam after using the Rex app reclaims ownership and size without needing a keystroke.
 			if (theirs !== undefined && !view.hidden) {
 				lastSent = undefined;
@@ -464,9 +462,8 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		};
 		const restoreOnReturn = () => {
 			if (stopped || view.hidden || document.visibilityState !== "visible") return;
-			ensureWebgl();
-			webgl?.clearTextureAtlas();
-			term.refresh(0, term.rows - 1);
+			if (webgl === undefined) attachWebgl();
+			refreshAtlas();
 		};
 		viewport?.addEventListener("scroll", captureScroll, { passive: true });
 		host.addEventListener("pointerdown", reclaimOnPointer, { passive: true });
@@ -519,7 +516,6 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		const applyScroll = () => {
 			if (stopped || view.hidden || !isLaidOut(host)) return false;
 			stopWheel();
-			ensureWebgl();
 			const target = restoredScroll(
 				term.buffer.active.baseY,
 				linesAboveBottom,
@@ -575,7 +571,6 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			} catch {
 				// Not laid out yet: the next resize fits it.
 			}
-			ensureWebgl();
 			sendSize();
 			if (needsRestore) scheduleRestore();
 		};
@@ -709,7 +704,12 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			say(view.status);
 			view.reportUi(view.ui);
 			refit();
-			ensureWebgl();
+			// Clear cached WebGL glyph tiles after re-attaching host to the DOM so switching sessions never shows garbled tiles.
+			requestAnimationFrame(() => {
+				if (stopped || view.hidden) return;
+				if (webgl === undefined) attachWebgl();
+				refreshAtlas();
+			});
 			if (needsRestore && scrollFrame === undefined) scheduleRestore();
 			if (socket === undefined && !connecting && retry === undefined) void connect();
 		}
@@ -730,7 +730,6 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			view.reportUi = () => undefined;
 			view.reportFontSize = () => undefined;
 			observer.disconnect();
-			disposeWebgl();
 			host.remove();
 			expiry = setTimeout(dispose, KEEP_MS);
 			// The newest hidden last; past KEEP_MAX the oldest go.
@@ -758,7 +757,14 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			viewport?.removeEventListener("scroll", captureScroll);
 			window.removeEventListener("focus", restoreOnReturn);
 			document.removeEventListener("visibilitychange", restoreOnReturn);
-			disposeWebgl();
+			// Release GPU WebGL context immediately when the terminal view is finally destroyed.
+			for (const canvas of host.querySelectorAll("canvas")) {
+				try {
+					canvas.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+				} catch {
+					// Not a WebGL canvas.
+				}
+			}
 			host.remove();
 			selectionChanged.dispose();
 			linkProvider.dispose();

@@ -244,6 +244,8 @@ export function parseLinkTarget(raw: string): LinkTarget | undefined {
 	return undefined;
 }
 
+const MAX_LINK_LINE = 1200;
+
 const LINE_CANDIDATES = [
 	// 1. Explicit URLs and file:// URIs (highest priority so paths inside URLs aren't split).
 	/\b(?:https?:\/\/|file:\/\/\/)[^\s"'`<>]+/gi,
@@ -252,12 +254,12 @@ const LINE_CANDIDATES = [
 	// 3. Home / relative / POSIX / nested repo paths (e.g. ~/foo.md, ./src/a.ts:12, .scratch/a/b.json, app/lib/x.ts)
 	/(?<![A-Za-z0-9_:@/\\])(?:~\/|\.\.?\/|\/|[A-Za-z0-9_.-]+\/)[A-Za-z0-9_.@+~/-]+(?:\(\d+(?:,\d+)?\)|:\d+(?::\d+)?|#L\d+(?:C\d+)?)?/g,
 	// 4. Bare filenames with known extensions (e.g. rex-view.tsx:42, package.json, README.md)
-	/(?<![A-Za-z0-9_./\\-])[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+(?:\(\d+(?:,\d+)?\)|:\d+(?::\d+)?|#L\d+(?:C\d+)?)?/g,
+	/(?<![A-Za-z0-9_./\\-])[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){1,8}(?:\(\d+(?:,\d+)?\)|:\d+(?::\d+)?|#L\d+(?:C\d+)?)?/g,
 ] as const;
 
 /** Finds all non-overlapping URLs and file paths in `text`, in left-to-right order. */
 export function findLinksInLine(text: string): readonly FoundLink[] {
-	if (text.trim() === "") return [];
+	if (text.length === 0 || text.length > MAX_LINK_LINE || text.trim() === "") return [];
 	const found: FoundLink[] = [];
 	const overlaps = (start: number, end: number) => found.some((each) => start < each.end && end > each.start);
 

@@ -394,10 +394,21 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		let retry: ReturnType<typeof setTimeout> | undefined;
 		let lastSent: { readonly cols: number; readonly rows: number } | undefined;
 		// Drawn on a canvas: xterm's DOM renderer styles its cells and colors with `<style>` elements, which Pi's page
-		// drops (its CSP), leaving the text in the page's color. Re-attach WebGL if switching GPU apps (like Rex) loses it.
+		// drops (its CSP), leaving the text in the page's color. Dispose WebGL when hidden (detaching a live WebGL canvas
+		// corrupts the glyph texture atlas on Windows/ANGLE) and attach a fresh one once laid out again.
 		let webgl: WebglAddon | undefined;
+		const disposeWebgl = () => {
+			if (webgl === undefined) return;
+			const current = webgl;
+			webgl = undefined;
+			try {
+				current.dispose();
+			} catch {
+				// Already disposed on context loss.
+			}
+		};
 		const ensureWebgl = () => {
-			if (stopped || view.hidden || webgl !== undefined) return;
+			if (stopped || view.hidden || !isLaidOut(host) || webgl !== undefined) return;
 			try {
 				const addon = new WebglAddon();
 				addon.onContextLoss(() => {
@@ -406,6 +417,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				});
 				term.loadAddon(addon);
 				webgl = addon;
+				addon.clearTextureAtlas();
 				term.refresh(0, term.rows - 1);
 			} catch {
 				webgl = undefined;
@@ -507,6 +519,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		const applyScroll = () => {
 			if (stopped || view.hidden || !isLaidOut(host)) return false;
 			stopWheel();
+			ensureWebgl();
 			const target = restoredScroll(
 				term.buffer.active.baseY,
 				linesAboveBottom,
@@ -539,6 +552,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		/** Draws Rex's size inside the box: the font as large as fits, at most the user's chosen size. */
 		const fitTheirs = () => {
 			if (theirs === undefined || view.hidden || !isLaidOut(host)) return;
+			const prevSize = term.options.fontSize;
 			term.options.fontSize = baseFontSize;
 			const room = fit.proposeDimensions();
 			if (room !== undefined && room.cols > 0 && room.rows > 0) {
@@ -546,18 +560,22 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				const scale = Math.min(1, (room.cols - 1) / theirs.cols, room.rows / theirs.rows);
 				term.options.fontSize = Math.max(MIN_SCALED_FONT_SIZE, Math.floor(baseFontSize * scale * 10) / 10);
 			}
+			if (term.options.fontSize !== prevSize) webgl?.clearTextureAtlas();
 			if (term.cols !== theirs.cols || term.rows !== theirs.rows) term.resize(theirs.cols, theirs.rows);
 		};
 		const refit = () => {
 			if (view.hidden || !isLaidOut(host)) return;
 			// Asked anew at the usual font: Rex answers with the size that applies.
 			theirs = undefined;
+			const sizeChanged = term.options.fontSize !== baseFontSize;
 			term.options.fontSize = baseFontSize;
+			if (sizeChanged) webgl?.clearTextureAtlas();
 			try {
 				fit.fit();
 			} catch {
 				// Not laid out yet: the next resize fits it.
 			}
+			ensureWebgl();
 			sendSize();
 			if (needsRestore) scheduleRestore();
 		};
@@ -685,13 +703,13 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			view.hidden = false;
 			lastSent = undefined;
 			box.append(host);
-			ensureWebgl();
 			syncSurface(box);
 			observer.disconnect();
 			observer.observe(box);
 			say(view.status);
 			view.reportUi(view.ui);
 			refit();
+			ensureWebgl();
 			if (needsRestore && scrollFrame === undefined) scheduleRestore();
 			if (socket === undefined && !connecting && retry === undefined) void connect();
 		}
@@ -712,6 +730,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			view.reportUi = () => undefined;
 			view.reportFontSize = () => undefined;
 			observer.disconnect();
+			disposeWebgl();
 			host.remove();
 			expiry = setTimeout(dispose, KEEP_MS);
 			// The newest hidden last; past KEEP_MAX the oldest go.
@@ -739,6 +758,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			viewport?.removeEventListener("scroll", captureScroll);
 			window.removeEventListener("focus", restoreOnReturn);
 			document.removeEventListener("visibilitychange", restoreOnReturn);
+			disposeWebgl();
 			host.remove();
 			selectionChanged.dispose();
 			linkProvider.dispose();

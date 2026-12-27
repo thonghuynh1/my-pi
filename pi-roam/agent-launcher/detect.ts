@@ -10,6 +10,8 @@ export type Found = "working" | "needs" | "idle" | "shell" | "blank";
 const BOTTOM = 14;
 
 const SHELL = /^(PS [^>]*>|[^\s@]+@[^\s:]+:.*[$#]|[A-Za-z]:\\[^>]*>|[^\s@]+@\S+ .*%|[^\s]+ ?%)\s*$/;
+/** A shell prompt line with a command typed on it (before the launched agent draws its first screen). */
+const SHELL_COMMAND = /^(PS [^>]*>|[^\s@]+@[^\s:]+:.*[$#]|[A-Za-z]:\\[^>]*>|[^\s@]+@\S+ .*%|[^\s]+ ?%)\s+\S/;
 /** Shell startup banner lines shown before a prompt (or agent) renders after a terminal boots. */
 const SHELL_BANNER =
 	/^(Windows\s+PowerShell\b|PowerShell\s+\d|Copyright\s+\(C\)\s+Microsoft\s+Corporation\b|Install\s+the\s+latest\s+PowerShell\b|Try\s+the\s+new\s+cross-platform\s+PowerShell\b|Loading\s+personal\s+and\s+system\s+profiles\b|Microsoft\s+Windows\s+\[Version\s)/i;
@@ -45,7 +47,7 @@ export function detect(title: string, lines: readonly string[]): Found {
 	if (shown.length === 0) return "blank";
 	const last = shown.at(-1) ?? "";
 	if (SHELL.test(last)) return "shell";
-	if (shown.every((line) => SHELL_BANNER.test(line.trim()))) return "blank";
+	if (shown.every((line) => SHELL_BANNER.test(line.trim()) || SHELL_COMMAND.test(line.trim()))) return "blank";
 	const bottom = shown.slice(-BOTTOM).join("\n");
 	const keys = shown.slice(-4).join("\n");
 	if (/action required/i.test(title)) return "needs";

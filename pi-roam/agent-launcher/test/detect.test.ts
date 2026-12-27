@@ -101,6 +101,7 @@ it("treats empty screens and bare shell banners as blank so booting shells never
 	says("blank", "   \n\n  ");
 	says("blank", "PowerShell 7.7.1");
 	says("blank", "Windows PowerShell\nCopyright (C) Microsoft Corporation. All rights reserved.");
+	says("blank", "PowerShell 7.7.1\nPS F:\\MyWork\\my-home> agy --add-dir 'C:\\hooks\\abc'");
 	const track = new Track();
 	assert.equal(track.take("blank"), undefined);
 	assert.equal(track.take("blank"), undefined);

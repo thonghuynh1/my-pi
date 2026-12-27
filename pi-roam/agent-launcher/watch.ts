@@ -36,6 +36,8 @@ import { toMain } from "./talk.ts";
 import { type AgentState, Track } from "./track.ts";
 
 const LOOK_MS = 1500;
+/** How many consecutive polls a terminal must be absent from Rex's block list before it is forgotten. */
+const MISSING_STEADY = 2;
 
 /** The watch as `RunningAgents` reads it. */
 export const AgentWatch = agentLauncherPlugin.local("watch", {
@@ -81,6 +83,8 @@ type Watched = {
 	name: string;
 	/** Whether the last look left something to settle with no more output. */
 	settling: boolean;
+	/** Consecutive polls where this terminal was missing from Rex's list (guards against stale snapshots). */
+	missing: number;
 };
 
 /** Serves the watch on `host`, reading screens through `link`, and holds it for the plugin's life. */
@@ -169,6 +173,7 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 					since: epochNow(),
 					name,
 					settling: true,
+					missing: 0,
 				});
 		};
 		const tell = () => {
@@ -192,11 +197,15 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			// PRG-001: deliver captured replies off disk BEFORE checking Rex, so a Rex outage never strands a finished reply.
 			await reconcilePendingReplies(ctx);
 			if (watched.size === 0) return tell();
+			// Snapshot watched BEFORE listing Rex blocks so a terminal launched while `link.list()` is in flight is
+			// never checked against a stale `rows` list and erroneously forgotten.
+			const snapshot = [...watched.entries()];
 			// Rex away: nothing is known, so nothing is forgotten.
 			const rows = await link.list().catch(() => undefined);
 			if (rows === undefined) return;
 			// Hydrate terminal names from Rex before checking Rex restart so `lineOf()` fallbacks see each terminal's real name.
-			for (const [terminal, agent] of watched) {
+			for (const [terminal, agent] of snapshot) {
+				if (watched.get(terminal) !== agent) continue;
 				const row = rows.find((each) => each.terminal === terminal);
 				if (row !== undefined && agent.name === "") agent.name = row.name || "Agent";
 			}
@@ -205,9 +214,9 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			const started = await link.started().catch(() => "");
 			if (started !== "" && started !== rexStarted) {
 				if (rexStarted !== undefined && rexStarted !== "") {
-					const again = [...watched.keys()].filter(
-						(terminal) => watched.get(terminal)?.shell === false && lineOf(terminal) !== undefined,
-					);
+					const again = snapshot
+						.map(([terminal]) => terminal)
+						.filter((terminal) => watched.get(terminal)?.shell === false && lineOf(terminal) !== undefined);
 					for (const terminal of again) {
 						const agent = watched.get(terminal);
 						if (agent !== undefined) agent.track = new Track();
@@ -217,12 +226,17 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 				rexStarted = started;
 				await store.fact({ name: "rex-started", value: started }, ctx);
 			}
-			for (const [terminal, agent] of watched) {
+			for (const [terminal, agent] of snapshot) {
+				if (watched.get(terminal) !== agent) continue;
 				const row = rows.find((each) => each.terminal === terminal);
 				if (row === undefined) {
-					await forget(terminal, ctx).catch((error: unknown) => reportError("agent launcher: a gone terminal was not forgotten", error));
+					agent.missing += 1;
+					if (agent.missing >= MISSING_STEADY) {
+						await forget(terminal, ctx).catch((error: unknown) => reportError("agent launcher: a gone terminal was not forgotten", error));
+					}
 					continue;
 				}
+				agent.missing = 0;
 				const screen = await link.screen(row).catch(() => undefined);
 				if (screen === undefined) continue;
 				agent.name = agent.name || row.name || "Agent";
@@ -301,6 +315,7 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			launched: async ({ session, terminal, shell, name }, ctx) => {
 				await store.keep({ session, terminal, shell }, ctx);
 				add(session, terminal, shell, name);
+				tell();
 				return null;
 			},
 			registerSubagent: async ({ terminal, name }, ctx) => {

@@ -3,15 +3,17 @@
 // again; a terminal Rex closed, or a caller who isn't an owner, ends it.
 
 import { useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { FileLinkingContext } from "@earendil-works/pi-roam/v1/web/files";
 import { usePaneShown } from "@earendil-works/pi-roam/v1/web/layout";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { Terminal } from "@xterm/xterm";
-import { type MouseEvent as ReactMouseEvent, useEffect, useEffectEvent, useRef, useState } from "react";
+import { type ILink, Terminal } from "@xterm/xterm";
+import { type MouseEvent as ReactMouseEvent, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { copyText, keyAction } from "./clipboard.ts";
 import { type RexTerminal, RexTerminals } from "./contract.ts";
 import { SYMBOLS_FAMILY, SYMBOLS_FONT_PATH } from "./font-path.ts";
 import styles from "./launcher.module.css";
+import { findLinksInLine, labelForTarget, parseLinkTarget } from "./links.ts";
 import { messages } from "./messages.ts";
 import { socketUrl } from "./socket-url.ts";
 import { DEFAULT_THEME, resolveTheme } from "./theme.ts";
@@ -83,9 +85,10 @@ type UiState = {
 	readonly scrolledUp: boolean;
 	readonly hasSelection: boolean;
 	readonly copied: boolean;
+	readonly linkHint: string;
 };
 
-const INITIAL_UI: UiState = { scrolledUp: false, hasSelection: false, copied: false };
+const INITIAL_UI: UiState = { scrolledUp: false, hasSelection: false, copied: false, linkHint: "" };
 
 /** Monospace first, then fonts that hold the icons programs print (Nerd Font symbols, then Windows' own). */
 const FONTS = `"Cascadia Mono", "JetBrains Mono", Consolas, "${SYMBOLS_FAMILY}", "Symbols Nerd Font Mono", "Segoe UI Symbol", "Segoe UI Emoji", ui-monospace, monospace`;
@@ -143,6 +146,8 @@ type Kept = {
 	reportFontSize: (size: number) => void;
 	/** The showing view's way to ask for the socket. */
 	attach: () => Promise<{ kind: string; value?: { url: string }; error?: unknown }>;
+	/** Opens a Ctrl+clicked URL or file path from the terminal. */
+	openLink: (raw: string, anchor: Element) => void;
 	hidden: boolean;
 	show(box: HTMLDivElement): void;
 	hide(): void;
@@ -158,6 +163,7 @@ const kept = new Map<RexTerminal, Kept>();
 
 export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }) {
 	const { t } = useMessages(messages);
+	const fileLinking = useContext(FileLinkingContext);
 	const hold = useHeld(RexTerminals, {}, NO_READ);
 	const held = hold.kind === "ready" ? hold.held : undefined;
 	const { overlap } = useAction(held);
@@ -171,6 +177,15 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			? Promise.resolve({ kind: "failed" as const, error: t("noTerminals") })
 			: overlap((ctx) => held.plain.attach({ terminal }, ctx)),
 	);
+	const openLink = useEffectEvent((raw: string, anchor: Element) => {
+		const target = parseLinkTarget(raw);
+		if (target === undefined) return;
+		if (target.kind === "url") {
+			window.open(target.url, "_blank", "noopener,noreferrer");
+			return;
+		}
+		fileLinking?.open(target.path, target.line, anchor);
+	});
 	const ready = held !== undefined;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new terminal or pane visibility change updates the view; texts are read as they show.
 	useEffect(() => {
@@ -181,6 +196,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		const known = kept.get(terminal);
 		if (known !== undefined) {
 			known.attach = attach as Kept["attach"];
+			known.openLink = openLink;
 			known.report = setStatus;
 			known.reportUi = setUi;
 			known.reportFontSize = setFontSizeState;
@@ -201,6 +217,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			ui: INITIAL_UI,
 			reportFontSize: setFontSizeState,
 			attach: attach as Kept["attach"],
+			openLink,
 			hidden: false,
 			show,
 			hide,
@@ -223,11 +240,24 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			if (
 				next.scrolledUp === view.ui.scrolledUp &&
 				next.hasSelection === view.ui.hasSelection &&
-				next.copied === view.ui.copied
+				next.copied === view.ui.copied &&
+				next.linkHint === view.ui.linkHint
 			)
 				return;
 			view.ui = next;
 			view.reportUi(next);
+		};
+		const showLinkHint = (raw: string) => {
+			const target = parseLinkTarget(raw);
+			if (target === undefined) return;
+			const mod = navigator.platform.toLowerCase().includes("mac") ? "⌘+click" : "Ctrl+click";
+			updateUi({ linkHint: `${mod} · ${labelForTarget(target)}` });
+		};
+		const clearLinkHint = () => updateUi({ linkHint: "" });
+		const activateLink = (event: MouseEvent, raw: string) => {
+			if (!event.ctrlKey && !event.metaKey) return;
+			event.preventDefault();
+			view.openLink(raw, host);
 		};
 		// A terminal's own colors, never the page's: Rex sends them only where they aren't its built-in ones, and a light
 		// page's text would be dark on the terminal's dark ground.
@@ -242,6 +272,58 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			lineHeight: 1.06,
 			scrollback: 10_000,
 			theme: { ...DEFAULT_THEME },
+			linkHandler: {
+				allowNonHttpProtocols: true,
+				activate: (event, text) => activateLink(event, text),
+				hover: (_event, text) => showLinkHint(text),
+				leave: clearLinkHint,
+			},
+		});
+		const linkProvider = term.registerLinkProvider({
+			provideLinks(bufferLineNumber, callback) {
+				const buffer = term.buffer.active;
+				const rowIndex = bufferLineNumber - 1;
+				if (rowIndex < 0 || rowIndex >= buffer.length) return callback(undefined);
+				let first = rowIndex;
+				while (first > 0 && buffer.getLine(first)?.isWrapped) first -= 1;
+				let last = rowIndex;
+				while (last + 1 < buffer.length && buffer.getLine(last + 1)?.isWrapped) last += 1;
+				const rows: { readonly y: number; readonly offset: number; readonly len: number }[] = [];
+				let combined = "";
+				for (let r = first; r <= last; r += 1) {
+					const line = buffer.getLine(r);
+					if (line === undefined) continue;
+					const text = line.translateToString(r === last);
+					rows.push({ y: r + 1, offset: combined.length, len: text.length });
+					combined += text;
+				}
+				const matches = findLinksInLine(combined);
+				if (matches.length === 0) return callback(undefined);
+				const posOf = (offset: number): { readonly x: number; readonly y: number } | undefined => {
+					for (const row of rows) {
+						if (offset >= row.offset && offset < row.offset + row.len) {
+							return { x: offset - row.offset + 1, y: row.y };
+						}
+					}
+					return undefined;
+				};
+				const links: ILink[] = [];
+				for (const match of matches) {
+					const start = posOf(match.start);
+					const end = posOf(match.end - 1);
+					if (start === undefined || end === undefined) continue;
+					if (start.y > bufferLineNumber || end.y < bufferLineNumber) continue;
+					links.push({
+						range: { start, end },
+						text: match.text,
+						decorations: { pointerCursor: true, underline: true },
+						activate: (event, text) => activateLink(event, text),
+						hover: (_event, text) => showLinkHint(text),
+						leave: clearLinkHint,
+					});
+				}
+				callback(links.length > 0 ? links : undefined);
+			},
 		});
 		const syncSurface = (target: HTMLElement | null) => {
 			const surface = target?.parentElement;
@@ -625,6 +707,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				cancelAnimationFrame(scrollFrame);
 				scrollFrame = undefined;
 			}
+			view.ui = { ...view.ui, linkHint: "" };
 			view.report = () => undefined;
 			view.reportUi = () => undefined;
 			view.reportFontSize = () => undefined;
@@ -658,6 +741,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			document.removeEventListener("visibilitychange", restoreOnReturn);
 			host.remove();
 			selectionChanged.dispose();
+			linkProvider.dispose();
 			scrolled.dispose();
 			typed.dispose();
 			socket?.close();
@@ -773,6 +857,11 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 						{t("interrupt")}
 					</button>
 				</div>
+				{ui.linkHint !== "" ? (
+					<div className={styles.rexLinkHint} data-rex-link-hint="">
+						{ui.linkHint}
+					</div>
+				) : null}
 				{ui.scrolledUp ? (
 					<button
 						className={styles.rexJumpBottom}

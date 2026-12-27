@@ -189,17 +189,22 @@
 }
 
 .mark[data-agent-mark="working"] {
+	display: inline-block;
 	inline-size: 12px;
 	block-size: 12px;
 	margin: 0;
 	border: 2px solid var(--semantic-color-border-secondary);
 	border-block-start-color: var(--semantic-color-icon-primary);
+	will-change: transform;
 	animation: agent-spin 0.9s linear infinite;
 }
 
 @keyframes agent-spin {
+	from {
+		transform: rotate(0deg);
+	}
 	to {
-		rotate: 1turn;
+		transform: rotate(360deg);
 	}
 }
 
@@ -360,4 +365,26 @@
 .rexJumpBottom:hover {
 	background: rgba(34, 41, 56, 0.96);
 	border-color: rgba(122, 162, 247, 0.65);
+}
+
+/* Subtle bottom-left hint shown when hovering an OSC 8 link or file path inside the terminal. */
+.rexLinkHint {
+	position: absolute;
+	inset-block-end: 14px;
+	inset-inline-start: 16px;
+	z-index: 10;
+	max-inline-size: min(42rem, calc(100% - 140px));
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding: 4px 10px;
+	border: 1px solid rgba(148, 163, 184, 0.24);
+	border-radius: 7px;
+	background: rgba(20, 23, 30, 0.92);
+	backdrop-filter: blur(8px);
+	color: #cbd5e1;
+	font: var(--semantic-typography-ui-tertiary);
+	font-size: 11.5px;
+	pointer-events: none;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }

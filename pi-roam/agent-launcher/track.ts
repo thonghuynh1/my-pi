@@ -7,6 +7,8 @@ export type AgentState = "working" | "needs" | "done" | "idle";
 
 /** How many looks in a row an end of work, or the shell's prompt, is seen before it counts. */
 const STEADY = 2;
+/** How many steady idle looks recover a hook-tracked agent whose Stop hook was missed (e.g. Esc cancel or mid-Apply). */
+const IDLE_RECOVER = 6;
 
 export class Track {
 	state: AgentState = "idle";
@@ -31,8 +33,21 @@ export class Track {
 		this.#gone = 0;
 		this.#shown = true;
 		if (this.#told) {
-			if (found === "needs" && this.state === "working") this.state = "needs";
-			else if (found === "working" && this.state === "needs") this.state = "working";
+			if (found === "needs" && this.state === "working") {
+				this.#same = 0;
+				this.state = "needs";
+			} else if (found === "working") {
+				this.#same = 0;
+				if (this.state === "needs") this.state = "working";
+			} else if (found === "idle" && this.state === "working") {
+				this.#same += 1;
+				if (this.#same >= IDLE_RECOVER) {
+					this.#same = 0;
+					this.state = "done";
+				}
+			} else {
+				this.#same = 0;
+			}
 			return undefined;
 		}
 		if (found === "idle") {

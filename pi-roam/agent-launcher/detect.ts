@@ -32,6 +32,8 @@ const WORKS = [
 	SPINNER,
 	/\besc\s+(again\s+)?(to\s+)?(interrupt|cancel|stop)\b/i,
 	/\bctrl\+c\s+to\s+(interrupt|stop)\b/i,
+	// Antigravity running a background subagent while its main prompt is quiet.
+	/\b\d+\s+subagents?\b/i,
 	// Claude Code's own mark: "✻ Pondering… (12s".
 	/^\s*[*·✢✳✶✻✽]\s+\S[^\n]*…(\s+\(\d+|\s*$)/m,
 	/[■⬝]{4,}/,

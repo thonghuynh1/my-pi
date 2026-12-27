@@ -108,3 +108,18 @@ it("treats empty screens and bare shell banners as blank so booting shells never
 	assert.equal(track.take("shell"), undefined);
 	assert.equal(track.state, "idle");
 });
+
+it("keeps Antigravity working while a subagent runs, and recovers a stuck hook-told working state after steady idle", () => {
+	says(
+		"working",
+		`  ● Agent(self: S5.2 Proof) · 8m18s\n${RULE}\n? for shortcuts      auto · Gemini Neon · high · 1 subagent · /agents`,
+	);
+	const track = new Track();
+	track.told("working");
+	for (let i = 0; i < 5; i += 1) {
+		track.take("idle");
+		assert.equal(track.state, "working");
+	}
+	track.take("idle");
+	assert.equal(track.state, "done");
+});

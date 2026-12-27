@@ -3,6 +3,7 @@
 import { checkValue, type SessionId } from "@earendil-works/pi-roam/v1";
 import { plugin, type RouteShape, useAction, useHeld } from "@earendil-works/pi-roam/v1/web";
 import { useSessionTabs } from "@earendil-works/pi-roam/v1/web/coding";
+import { FileLinks } from "@earendil-works/pi-roam/v1/web/files";
 import { commandsAt } from "@earendil-works/pi-roam/v1/web/kit";
 import { usePaneShown } from "@earendil-works/pi-roam/v1/web/layout";
 import type { SidePartProps, SideTabNameProps } from "@earendil-works/pi-roam/v1/web/transcript";
@@ -106,7 +107,9 @@ export function AgentTabView({ session, route }: SidePartProps<RexTerminal | und
 		);
 	return (
 		<div className={styles.tab} data-agent-tab={terminal} ref={root}>
-			<RexTerminalView terminal={terminal} />
+			<FileLinks session={session}>
+				<RexTerminalView terminal={terminal} />
+			</FileLinks>
 		</div>
 	);
 }

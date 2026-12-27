@@ -208,12 +208,6 @@
 	}
 }
 
-@media (prefers-reduced-motion: reduce) {
-	.mark[data-agent-mark="working"] {
-		animation: none;
-	}
-}
-
 .sectionTitle {
 	margin: 0;
 	padding: 4px var(--rail-row-start, 8px);

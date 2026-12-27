@@ -144,14 +144,16 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 				}
 			}
 		};
-		/** The line that brings `terminal`'s agent back in its conversation; an Antigravity started before lines were kept
-		 * gets the one its hooks folder makes. */
+		/** The line that brings `terminal`'s agent back in its conversation (or its saved launch line if no turn ran yet);
+		 * an Antigravity started before lines were kept gets the one its hooks folder makes. */
 		const lineOf = (terminal: RexTerminal): string | undefined => {
 			const conversation = conversations.get(terminal);
-			if (conversation === undefined) return undefined;
 			const launched = lines.get(terminal);
 			if (launched !== undefined) return resumeLineOf(launched, conversation);
-			return watched.get(terminal)?.name.startsWith("Antigravity") ? resumeLine(conversation, hooksFolderOf(terminal)) : undefined;
+			if (conversation !== undefined && watched.get(terminal)?.name.startsWith("Antigravity")) {
+				return resumeLine(conversation, hooksFolderOf(terminal));
+			}
+			return undefined;
 		};
 		const resumes = new Resumes();
 		/** When the Rex server last seen started; undefined until read from the store. */
@@ -193,12 +195,17 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			// Rex away: nothing is known, so nothing is forgotten.
 			const rows = await link.list().catch(() => undefined);
 			if (rows === undefined) return;
+			// Hydrate terminal names from Rex before checking Rex restart so `lineOf()` fallbacks see each terminal's real name.
+			for (const [terminal, agent] of watched) {
+				const row = rows.find((each) => each.terminal === terminal);
+				if (row !== undefined && agent.name === "") agent.name = row.name || "Agent";
+			}
 			// Rex restarted (its start time moved): its terminals' programs started again, agy as the latest conversation
-			// or not at all; each agy with a known conversation is brought back with its own once its shell shows.
+			// or not at all; each managed agent with a resume line is brought back once its shell shows.
 			const started = await link.started().catch(() => "");
 			if (started !== "" && started !== rexStarted) {
 				if (rexStarted !== undefined && rexStarted !== "") {
-					const again = [...conversations.keys()].filter(
+					const again = [...watched.keys()].filter(
 						(terminal) => watched.get(terminal)?.shell === false && lineOf(terminal) !== undefined,
 					);
 					for (const terminal of again) {

@@ -3,13 +3,16 @@
 // Code 2.1 and Codex 0.177, and for the others from what Herdr looks for; an agent that words them anew shows as idle
 // until a line here says so.
 
-/** What a screen says: at work, asking the person, at its prompt, or gone (the shell's prompt is back). */
-export type Found = "working" | "needs" | "idle" | "shell";
+/** What a screen says: at work, asking the person, at its prompt, gone (the shell's prompt is back), or still blank/booting. */
+export type Found = "working" | "needs" | "idle" | "shell" | "blank";
 
 /** Lines looked at from the bottom: an agent's dialog and status stand there, its answers scroll away above. */
 const BOTTOM = 14;
 
-const SHELL = /^(PS [^>]*>|[^\s@]+@[^\s:]+:.*[$#]|[A-Za-z]:\\[^>]*>|[^\s@]+@\S+ .*%|\S+ ?%)\s*$/;
+const SHELL = /^(PS [^>]*>|[^\s@]+@[^\s:]+:.*[$#]|[A-Za-z]:\\[^>]*>|[^\s@]+@\S+ .*%|[^\s]+ ?%)\s*$/;
+/** Shell startup banner lines shown before a prompt (or agent) renders after a terminal boots. */
+const SHELL_BANNER =
+	/^(Windows\s+PowerShell\b|PowerShell\s+\d|Copyright\s+\(C\)\s+Microsoft\s+Corporation\b|Install\s+the\s+latest\s+PowerShell\b|Try\s+the\s+new\s+cross-platform\s+PowerShell\b|Loading\s+personal\s+and\s+system\s+profiles\b|Microsoft\s+Windows\s+\[Version\s)/i;
 
 /** A menu's keys: one to choose and one to leave, by the words the agents have for them. */
 const CHOOSE = /\b(enter|return)\s+(to\s+)?(confirm|select|submit|accept|continue|toggle)\b/i;
@@ -37,8 +40,10 @@ const WORKS = [
 /** What the screen `lines` (top to bottom) under `title` say. */
 export function detect(title: string, lines: readonly string[]): Found {
 	const shown = lines.filter((line) => line.trim() !== "");
+	if (shown.length === 0) return "blank";
 	const last = shown.at(-1) ?? "";
 	if (SHELL.test(last)) return "shell";
+	if (shown.every((line) => SHELL_BANNER.test(line.trim()))) return "blank";
 	const bottom = shown.slice(-BOTTOM).join("\n");
 	const keys = shown.slice(-4).join("\n");
 	if (/action required/i.test(title)) return "needs";

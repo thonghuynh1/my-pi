@@ -91,7 +91,7 @@ export default defineFacet((host) => {
 			const screen = await link.screen(row).catch(() => undefined);
 			if (screen === undefined) continue;
 			const found = detect(screen.title, screen.lines);
-			if (found !== "shell") break;
+			if (found !== "shell" && found !== "blank") break;
 		}
 		await link.send(terminal, subagentTask(task));
 	}
@@ -205,7 +205,8 @@ export default defineFacet((host) => {
 					if (!gate.ok) return { sent: false, why: gate.why };
 					const row = await link.find(agent.terminal);
 					const screen = row === undefined ? undefined : await link.screen(row);
-					if (screen === undefined || detect(screen.title, screen.lines) === "shell")
+					const found = screen === undefined ? undefined : detect(screen.title, screen.lines);
+					if (found === undefined || found === "shell" || found === "blank")
 						return { sent: false, why: `${to} is not running: its terminal is at the shell's prompt.` };
 					await link.send(agent.terminal, gate.subagent ? subagentTask(text) : fromMain(text));
 					return { sent: true, why: "" };

@@ -33,3 +33,35 @@ it("brings agy and Codex back from the line they were started with, and leaves C
 	assert.equal(resumeLineOf("claude --mcp-config 'x'", ID), undefined);
 	assert.equal(resumeLineOf("codex", "nope"), undefined);
 });
+
+it("waits through blank/booting shell screens instead of dropping resume prematurely", () => {
+	const resumes = new Resumes();
+	resumes.restarted(["block:a"], 0);
+	assert.equal(resumes.saw("block:a", "blank", 1000), "wait");
+	assert.equal(resumes.saw("block:a", "blank", 2500), "wait");
+	assert.equal(resumes.saw("block:a", "shell", 4000), "wait");
+	// A transient blank resets the shell steadiness counter without dropping.
+	assert.equal(resumes.saw("block:a", "blank", 5500), "wait");
+	assert.equal(resumes.saw("block:a", "shell", 7000), "wait");
+	assert.equal(resumes.saw("block:a", "shell", 8500), "type");
+	assert.equal(resumes.has("block:a"), false);
+});
+
+it("strips prior --continue / resume flags before appending a specific conversation, and falls back to launch line", () => {
+	assert.equal(
+		resumeLineOf("agy --add-dir 'C:\\h\\01ab' --continue", ID),
+		`agy --add-dir 'C:\\h\\01ab' --conversation ${ID}`,
+	);
+	assert.equal(
+		resumeLineOf(`agy --add-dir 'C:\\h\\01ab' -c --conversation 11111111-2222-3333-4444-555555555555`, ID),
+		`agy --add-dir 'C:\\h\\01ab' --conversation ${ID}`,
+	);
+	assert.equal(
+		resumeLineOf("codex -c 'a=1' resume --last", ID),
+		`codex -c 'a=1' resume ${ID}`,
+	);
+	assert.equal(resumeLineOf("agy --add-dir 'C:\\h\\01ab'"), "agy --add-dir 'C:\\h\\01ab'");
+	assert.equal(resumeLineOf("agy --add-dir 'C:\\h\\01ab' --continue"), "agy --add-dir 'C:\\h\\01ab' --continue");
+	assert.equal(resumeLineOf("codex -c 'a=1'"), "codex -c 'a=1'");
+	assert.equal(resumeLineOf("claude --mcp-config 'x'"), undefined);
+});

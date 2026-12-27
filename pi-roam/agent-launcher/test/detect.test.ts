@@ -95,3 +95,16 @@ it("takes cmd's and zsh's prompts for a shell, so nothing is typed into one", ()
 	assert.equal(detect("", ["C:\\Users\\me>"]), "shell");
 	assert.equal(detect("", ["me@mac ~ %"]), "shell");
 });
+
+it("treats empty screens and bare shell banners as blank so booting shells never trip Track or drop Resume", () => {
+	says("blank", "");
+	says("blank", "   \n\n  ");
+	says("blank", "PowerShell 7.7.1");
+	says("blank", "Windows PowerShell\nCopyright (C) Microsoft Corporation. All rights reserved.");
+	const track = new Track();
+	assert.equal(track.take("blank"), undefined);
+	assert.equal(track.take("blank"), undefined);
+	assert.equal(track.take("shell"), undefined);
+	assert.equal(track.take("shell"), undefined);
+	assert.equal(track.state, "idle");
+});

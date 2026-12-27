@@ -23,6 +23,7 @@ export class Track {
 
 	/** Takes what the screen says; answers `gone` once the agent left its terminal to the shell. */
 	take(found: Found): "gone" | undefined {
+		if (found === "blank") return undefined;
 		if (found === "shell") {
 			this.#gone += 1;
 			return this.#shown && this.#gone >= STEADY ? "gone" : undefined;

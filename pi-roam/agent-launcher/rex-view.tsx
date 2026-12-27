@@ -148,7 +148,7 @@ type Kept = {
 	/** The showing view's way to ask for the socket. */
 	attach: () => Promise<{ kind: string; value?: { url: string }; error?: unknown }>;
 	/** Opens a Ctrl+clicked URL or file path from the terminal. */
-	openLink: (raw: string, anchor: Element) => void;
+	openLink: (raw: string, clientX: number, clientY: number) => void;
 	hidden: boolean;
 	show(box: HTMLDivElement): void;
 	hide(): void;
@@ -178,14 +178,29 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			? Promise.resolve({ kind: "failed" as const, error: t("noTerminals") })
 			: overlap((ctx) => held.plain.attach({ terminal }, ctx)),
 	);
-	const openLink = useEffectEvent((raw: string, anchor: Element) => {
+	const openLink = useEffectEvent((raw: string, clientX: number, clientY: number) => {
 		const target = parseLinkTarget(raw);
 		if (target === undefined) return;
 		if (target.kind === "url") {
-			window.open(target.url, "_blank", "noopener,noreferrer");
+			// Anchored synthetic click inside the user's real `click` event avoids popup blockers in Edge/PWA windows.
+			const link = document.createElement("a");
+			link.href = target.url;
+			link.target = "_blank";
+			link.rel = "noopener noreferrer";
+			link.click();
 			return;
 		}
-		fileLinking?.open(target.path, target.line, anchor);
+		if (fileLinking === undefined) return;
+		const anchor = document.createElement("div");
+		anchor.style.position = "fixed";
+		anchor.style.left = `${Math.round(clientX)}px`;
+		anchor.style.top = `${Math.round(clientY)}px`;
+		anchor.style.width = "1px";
+		anchor.style.height = "1px";
+		anchor.style.pointerEvents = "none";
+		document.body.append(anchor);
+		fileLinking.open(target.path, target.line, anchor);
+		setTimeout(() => anchor.remove(), 15_000);
 	});
 	const ready = held !== undefined;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new terminal or pane visibility change updates the view; texts are read as they show.
@@ -248,17 +263,27 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			view.ui = next;
 			view.reportUi(next);
 		};
+		let hoveredRaw: string | undefined;
+		let activatedOnUp: { readonly raw: string; readonly at: number } | undefined;
+		let ctrlDown: { readonly x: number; readonly y: number; readonly raw: string | undefined } | undefined;
 		const showLinkHint = (raw: string) => {
+			hoveredRaw = raw;
 			const target = parseLinkTarget(raw);
 			if (target === undefined) return;
 			const mod = navigator.platform.toLowerCase().includes("mac") ? "⌘+click" : "Ctrl+click";
 			updateUi({ linkHint: `${mod} · ${labelForTarget(target)}` });
 		};
-		const clearLinkHint = () => updateUi({ linkHint: "" });
+		const clearLinkHint = () => {
+			hoveredRaw = undefined;
+			updateUi({ linkHint: "" });
+		};
+		// Record the link xterm resolved on mouseup (important for OSC 8 hyperlinks whose URI differs from visible text);
+		// actual navigation happens in the native `click` handler immediately after so Edge/PWA never blocks popups and
+		// live redraws between mousedown/mouseup cannot drop the click.
 		const activateLink = (event: MouseEvent, raw: string) => {
 			if (!event.ctrlKey && !event.metaKey) return;
 			event.preventDefault();
-			view.openLink(raw, host);
+			activatedOnUp = { raw, at: Date.now() };
 		};
 		// A terminal's own colors, never the page's: Rex sends them only where they aren't its built-in ones, and a light
 		// page's text would be dark on the terminal's dark ground.
@@ -280,53 +305,81 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				leave: clearLinkHint,
 			},
 		});
+		const scanRowLinks = (bufferLineNumber: number) => {
+			const buffer = term.buffer.active;
+			const rowIndex = bufferLineNumber - 1;
+			if (rowIndex < 0 || rowIndex >= buffer.length) return undefined;
+			// Bound wrapped-line scan so huge minified/base64 dumps never stall mousemove.
+			const minRow = Math.max(0, rowIndex - 6);
+			const maxRow = Math.min(buffer.length - 1, rowIndex + 6);
+			let first = rowIndex;
+			while (first > minRow && buffer.getLine(first)?.isWrapped) first -= 1;
+			let last = rowIndex;
+			while (last < maxRow && buffer.getLine(last + 1)?.isWrapped) last += 1;
+			const rows: { readonly y: number; readonly offset: number; readonly len: number }[] = [];
+			let combined = "";
+			for (let r = first; r <= last; r += 1) {
+				const line = buffer.getLine(r);
+				if (line === undefined) continue;
+				const text = line.translateToString(r === last);
+				rows.push({ y: r + 1, offset: combined.length, len: text.length });
+				combined += text;
+			}
+			const matches = findLinksInLine(combined);
+			if (matches.length === 0) return undefined;
+			const posOf = (offset: number): { readonly x: number; readonly y: number } | undefined => {
+				for (const row of rows) {
+					if (offset >= row.offset && offset < row.offset + row.len) {
+						return { x: offset - row.offset + 1, y: row.y };
+					}
+				}
+				return undefined;
+			};
+			const resolved: {
+				readonly range: { readonly start: { readonly x: number; readonly y: number }; readonly end: { readonly x: number; readonly y: number } };
+				readonly text: string;
+			}[] = [];
+			for (const match of matches) {
+				const start = posOf(match.start);
+				const end = posOf(match.end - 1);
+				if (start === undefined || end === undefined) continue;
+				if (start.y > bufferLineNumber || end.y < bufferLineNumber) continue;
+				resolved.push({ range: { start, end }, text: match.text });
+			}
+			return resolved.length > 0 ? resolved : undefined;
+		};
+		const findLinkAtPoint = (clientX: number, clientY: number): string | undefined => {
+			const screen = host.querySelector<HTMLElement>(".xterm-screen");
+			if (screen === null || term.cols <= 0 || term.rows <= 0) return undefined;
+			const rect = screen.getBoundingClientRect();
+			if (rect.width <= 0 || rect.height <= 0) return undefined;
+			const col = Math.floor(((clientX - rect.left) / rect.width) * term.cols) + 1;
+			const vpRow = Math.floor(((clientY - rect.top) / rect.height) * term.rows);
+			if (col < 1 || col > term.cols || vpRow < 0 || vpRow >= term.rows) return undefined;
+			const lineNumber = term.buffer.active.viewportY + vpRow + 1;
+			const found = scanRowLinks(lineNumber);
+			if (found === undefined) return undefined;
+			for (const item of found) {
+				const { start, end } = item.range;
+				const afterStart = lineNumber > start.y || (lineNumber === start.y && col >= start.x);
+				const beforeEnd = lineNumber < end.y || (lineNumber === end.y && col <= end.x);
+				if (afterStart && beforeEnd) return item.text;
+			}
+			return undefined;
+		};
 		const linkProvider = term.registerLinkProvider({
 			provideLinks(bufferLineNumber, callback) {
-				const buffer = term.buffer.active;
-				const rowIndex = bufferLineNumber - 1;
-				if (rowIndex < 0 || rowIndex >= buffer.length) return callback(undefined);
-				// Bound wrapped-line scan so huge minified/base64 dumps never stall mousemove.
-				const minRow = Math.max(0, rowIndex - 6);
-				const maxRow = Math.min(buffer.length - 1, rowIndex + 6);
-				let first = rowIndex;
-				while (first > minRow && buffer.getLine(first)?.isWrapped) first -= 1;
-				let last = rowIndex;
-				while (last < maxRow && buffer.getLine(last + 1)?.isWrapped) last += 1;
-				const rows: { readonly y: number; readonly offset: number; readonly len: number }[] = [];
-				let combined = "";
-				for (let r = first; r <= last; r += 1) {
-					const line = buffer.getLine(r);
-					if (line === undefined) continue;
-					const text = line.translateToString(r === last);
-					rows.push({ y: r + 1, offset: combined.length, len: text.length });
-					combined += text;
-				}
-				const matches = findLinksInLine(combined);
-				if (matches.length === 0) return callback(undefined);
-				const posOf = (offset: number): { readonly x: number; readonly y: number } | undefined => {
-					for (const row of rows) {
-						if (offset >= row.offset && offset < row.offset + row.len) {
-							return { x: offset - row.offset + 1, y: row.y };
-						}
-					}
-					return undefined;
-				};
-				const links: ILink[] = [];
-				for (const match of matches) {
-					const start = posOf(match.start);
-					const end = posOf(match.end - 1);
-					if (start === undefined || end === undefined) continue;
-					if (start.y > bufferLineNumber || end.y < bufferLineNumber) continue;
-					links.push({
-						range: { start, end },
-						text: match.text,
-						decorations: { pointerCursor: true, underline: true },
-						activate: (event, text) => activateLink(event, text),
-						hover: (_event, text) => showLinkHint(text),
-						leave: clearLinkHint,
-					});
-				}
-				callback(links.length > 0 ? links : undefined);
+				const resolved = scanRowLinks(bufferLineNumber);
+				if (resolved === undefined) return callback(undefined);
+				const links: ILink[] = resolved.map((item) => ({
+					range: item.range,
+					text: item.text,
+					decorations: { pointerCursor: true, underline: true },
+					activate: (event, text) => activateLink(event, text),
+					hover: (_event, text) => showLinkHint(text),
+					leave: clearLinkHint,
+				}));
+				callback(links);
 			},
 		});
 		const syncSurface = (target: HTMLElement | null) => {
@@ -468,13 +521,34 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			captureScroll();
 		};
 		const scrolled = term.onScroll(captureScroll);
-		const reclaimOnPointer = () => {
+		const reclaimOnPointer = (event: PointerEvent) => {
 			stopWheel();
+			if (event.ctrlKey || event.metaKey) return;
 			// Clicking back into Pi Roam after using the Rex app reclaims ownership and size without needing a keystroke.
 			if (theirs !== undefined && !view.hidden) {
 				lastSent = undefined;
 				refit();
 			}
+		};
+		const onMouseDownCapture = (event: MouseEvent) => {
+			if (event.button === 0 && (event.ctrlKey || event.metaKey)) {
+				ctrlDown = { x: event.clientX, y: event.clientY, raw: hoveredRaw };
+			} else {
+				ctrlDown = undefined;
+			}
+		};
+		const onClickCapture = (event: MouseEvent) => {
+			const down = ctrlDown;
+			ctrlDown = undefined;
+			const freshUp = activatedOnUp !== undefined && Date.now() - activatedOnUp.at < 400 ? activatedOnUp.raw : undefined;
+			activatedOnUp = undefined;
+			if (event.button !== 0 || (!event.ctrlKey && !event.metaKey)) return;
+			if (down !== undefined && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) return;
+			const raw = freshUp ?? down?.raw ?? hoveredRaw ?? findLinkAtPoint(event.clientX, event.clientY);
+			if (raw === undefined) return;
+			event.preventDefault();
+			event.stopPropagation();
+			view.openLink(raw, event.clientX, event.clientY);
 		};
 		const restoreOnReturn = () => {
 			if (stopped || view.hidden || document.visibilityState !== "visible") return;
@@ -483,6 +557,8 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		};
 		viewport?.addEventListener("scroll", onViewportScroll, { passive: true });
 		host.addEventListener("pointerdown", reclaimOnPointer, { passive: true });
+		host.addEventListener("mousedown", onMouseDownCapture, true);
+		host.addEventListener("click", onClickCapture, true);
 		window.addEventListener("focus", restoreOnReturn);
 		document.addEventListener("visibilitychange", restoreOnReturn);
 		term.attachCustomWheelEventHandler((event) => {
@@ -795,6 +871,8 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			observer.disconnect();
 			host.removeEventListener("contextmenu", rightClick);
 			host.removeEventListener("pointerdown", reclaimOnPointer);
+			host.removeEventListener("mousedown", onMouseDownCapture, true);
+			host.removeEventListener("click", onClickCapture, true);
 			viewport?.removeEventListener("scroll", onViewportScroll);
 			window.removeEventListener("focus", restoreOnReturn);
 			document.removeEventListener("visibilitychange", restoreOnReturn);

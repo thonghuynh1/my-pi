@@ -25,6 +25,7 @@ import {
 	MAX_USER_FONT_SIZE,
 	MIN_USER_FONT_SIZE,
 	restoredScroll,
+	shouldSnapToBottom,
 	smoothStep,
 	wheelPixels,
 } from "./viewport.ts";
@@ -438,6 +439,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		let wheelTarget: number | undefined;
 		let wheelCurrent = 0;
 		let wheelLastTime = 0;
+		let wheelDown = false;
 		const stopWheel = () => {
 			if (wheelFrame !== undefined) {
 				cancelAnimationFrame(wheelFrame);
@@ -445,13 +447,27 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			}
 			wheelTarget = undefined;
 		};
+		const snapToBottom = () => {
+			stopWheel();
+			term.scrollToBottom();
+			linesAboveBottom = 0;
+			updateUi({ scrolledUp: false });
+		};
 		const captureScroll = () => {
 			if (view.hidden || needsRestore || !isLaidOut(host)) return;
 			linesAboveBottom = Math.max(0, term.buffer.active.baseY - term.buffer.active.viewportY);
 			updateUi({ scrolledUp: linesAboveBottom > 0 });
 		};
-		const scrolled = term.onScroll(captureScroll);
 		const viewport = host.querySelector<HTMLElement>(".xterm-viewport");
+		const onViewportScroll = () => {
+			if (view.hidden || needsRestore || !isLaidOut(host) || viewport === null) return;
+			const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+			if (shouldSnapToBottom(viewport.scrollTop, maxScroll, 0, term.buffer.active.viewportY, term.buffer.active.baseY)) {
+				term.scrollToBottom();
+			}
+			captureScroll();
+		};
+		const scrolled = term.onScroll(captureScroll);
 		const reclaimOnPointer = () => {
 			stopWheel();
 			// Clicking back into Pi Roam after using the Rex app reclaims ownership and size without needing a keystroke.
@@ -465,7 +481,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			if (webgl === undefined) attachWebgl();
 			refreshAtlas();
 		};
-		viewport?.addEventListener("scroll", captureScroll, { passive: true });
+		viewport?.addEventListener("scroll", onViewportScroll, { passive: true });
 		host.addEventListener("pointerdown", reclaimOnPointer, { passive: true });
 		window.addEventListener("focus", restoreOnReturn);
 		document.addEventListener("visibilitychange", restoreOnReturn);
@@ -481,11 +497,26 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				return false;
 			}
 			if (event.shiftKey || event.deltaY === 0 || viewport === null) return true;
-			const maxScroll = viewport.scrollHeight - viewport.clientHeight;
-			if (maxScroll <= 0) return true;
-			event.preventDefault();
+			const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+			const active = term.buffer.active;
+			if (shouldSnapToBottom(viewport.scrollTop, maxScroll, event.deltaY, active.viewportY, active.baseY)) {
+				event.preventDefault();
+				snapToBottom();
+				return false;
+			}
 			const rowHeight = viewport.clientHeight / Math.max(1, term.rows);
 			const deltaPx = wheelPixels(event.deltaY, event.deltaMode, rowHeight, term.rows);
+			// If xterm's scroll-area height lags behind baseY, scroll buffer lines directly so wheel never dead-ends.
+			if (maxScroll <= 0) {
+				if (active.baseY <= 0) return true;
+				event.preventDefault();
+				const lines = Math.round(deltaPx / Math.max(1, rowHeight)) || (deltaPx > 0 ? 1 : -1);
+				term.scrollLines(lines);
+				captureScroll();
+				return false;
+			}
+			event.preventDefault();
+			wheelDown = deltaPx > 0;
 			if (wheelTarget === undefined) {
 				wheelCurrent = viewport.scrollTop;
 				wheelTarget = wheelCurrent;
@@ -499,12 +530,16 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 						wheelTarget = undefined;
 						return;
 					}
+					const liveMax = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+					if (wheelDown && wheelTarget >= liveMax - 2) wheelTarget = liveMax;
 					const dt = now - wheelLastTime;
 					wheelLastTime = now;
 					wheelCurrent = smoothStep(wheelCurrent, wheelTarget, dt);
 					viewport.scrollTop = wheelCurrent;
 					if (wheelCurrent === wheelTarget) {
+						const reachedBottom = wheelDown && wheelTarget >= liveMax - 2;
 						wheelTarget = undefined;
+						if (reachedBottom && term.buffer.active.viewportY < term.buffer.active.baseY) snapToBottom();
 						return;
 					}
 					wheelFrame = requestAnimationFrame(step);
@@ -522,9 +557,13 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				viewport?.scrollHeight ?? 0,
 				viewport?.clientHeight ?? 0,
 			);
-			if (target.atBottom) term.scrollToBottom();
-			else term.scrollToLine(target.line);
-			if (viewport !== null) viewport.scrollTop = target.scrollTop;
+			if (target.atBottom) {
+				term.scrollToBottom();
+				if (viewport !== null && viewport.scrollTop < target.scrollTop) viewport.scrollTop = target.scrollTop;
+			} else {
+				term.scrollToLine(target.line);
+				if (viewport !== null) viewport.scrollTop = target.scrollTop;
+			}
 			term.refresh(0, term.rows - 1);
 			updateUi({ scrolledUp: !target.atBottom });
 			return true;
@@ -558,6 +597,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			}
 			if (term.options.fontSize !== prevSize) webgl?.clearTextureAtlas();
 			if (term.cols !== theirs.cols || term.rows !== theirs.rows) term.resize(theirs.cols, theirs.rows);
+			if (linesAboveBottom === 0) term.scrollToBottom();
 		};
 		const refit = () => {
 			if (view.hidden || !isLaidOut(host)) return;
@@ -573,6 +613,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			}
 			sendSize();
 			if (needsRestore) scheduleRestore();
+			else if (linesAboveBottom === 0) term.scrollToBottom();
 		};
 		function setFontSize(size: number): void {
 			const clamped = clampFontSize(size);
@@ -754,7 +795,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			observer.disconnect();
 			host.removeEventListener("contextmenu", rightClick);
 			host.removeEventListener("pointerdown", reclaimOnPointer);
-			viewport?.removeEventListener("scroll", captureScroll);
+			viewport?.removeEventListener("scroll", onViewportScroll);
 			window.removeEventListener("focus", restoreOnReturn);
 			document.removeEventListener("visibilitychange", restoreOnReturn);
 			// Release GPU WebGL context immediately when the terminal view is finally destroyed.

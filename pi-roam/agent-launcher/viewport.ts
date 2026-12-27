@@ -57,6 +57,18 @@ export function restoredScroll(
 	return { line, scrollTop, atBottom };
 }
 
+/** Whether scrolling down or reaching the bottom of the DOM track should force-snap xterm to `baseY`. */
+export function shouldSnapToBottom(
+	scrollTop: number,
+	maxScroll: number,
+	deltaY: number,
+	viewportY: number,
+	baseY: number,
+): boolean {
+	if (viewportY >= baseY || deltaY < 0) return false;
+	return maxScroll <= 0 || scrollTop >= maxScroll - 2;
+}
+
 /** Whether a Rex `resize` event is this view's own echo rather than another client taking ownership. */
 export function isOwnResize(owner: unknown, me: string | undefined): boolean {
 	return me !== undefined && typeof owner === "string" && owner === me;

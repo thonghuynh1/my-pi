@@ -9,6 +9,7 @@ import {
 	MAX_USER_FONT_SIZE,
 	MIN_USER_FONT_SIZE,
 	restoredScroll,
+	shouldSnapToBottom,
 	smoothStep,
 	wheelPixels,
 } from "../viewport.ts";
@@ -54,4 +55,13 @@ it("converts wheel deltas across pixel, line, and page modes and eases smoothly 
 	const mid = smoothStep(0, 100, 16, 55);
 	assert.ok(mid > 15 && mid < 35);
 	assert.equal(smoothStep(99.7, 100, 16, 55), 100);
+});
+
+it("snaps xterm to bottom when the DOM scrollbar reaches maxScroll while viewportY lags behind baseY", () => {
+	assert.equal(shouldSnapToBottom(4320, 4320, 120, 280, 288), true);
+	assert.equal(shouldSnapToBottom(4319, 4320, 0, 285, 288), true);
+	assert.equal(shouldSnapToBottom(0, 0, 120, 10, 15), true);
+	assert.equal(shouldSnapToBottom(4320, 4320, -120, 280, 288), false);
+	assert.equal(shouldSnapToBottom(2000, 4320, 120, 280, 288), false);
+	assert.equal(shouldSnapToBottom(4320, 4320, 120, 288, 288), false);
 });

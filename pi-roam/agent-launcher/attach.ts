@@ -104,7 +104,6 @@ async function attach(socket: WebSocketHandle, request: HttpRequest, link: RexLi
 				area: { from: { tag: "active", x: 0, y: 0 } },
 				extra_cursor: true,
 				extra_style: true,
-				extra_palette: true,
 			},
 		});
 		await screens.save(terminal, content ?? "");
@@ -191,7 +190,6 @@ async function attach(socket: WebSocketHandle, request: HttpRequest, link: RexLi
 				extra_cursor: true,
 				extra_modes: true,
 				extra_style: true,
-				extra_palette: true,
 				extra_scrolling_region: true,
 				extra_charsets: true,
 			},
@@ -229,6 +227,7 @@ async function attach(socket: WebSocketHandle, request: HttpRequest, link: RexLi
 					foreground: message.foreground,
 					background: message.background,
 					cursor: message.cursor,
+					palette: message.palette,
 				});
 			else if (message.type === "child_exited") send(socket, { t: "exit", code: message.exit_code });
 			if (phase === "snapshot" && message.type === "resize") {

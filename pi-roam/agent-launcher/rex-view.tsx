@@ -14,7 +14,7 @@ import { SYMBOLS_FAMILY, SYMBOLS_FONT_PATH } from "./font-path.ts";
 import styles from "./launcher.module.css";
 import { messages } from "./messages.ts";
 import { socketUrl } from "./socket-url.ts";
-import { DEFAULT_THEME, themeOf } from "./theme.ts";
+import { DEFAULT_THEME, resolveTheme } from "./theme.ts";
 import {
 	clampFontSize,
 	DEFAULT_FONT_SIZE,
@@ -113,7 +113,9 @@ function answerNothing(term: Terminal): void {
 		parser.registerCsiHandler(id, swallow);
 	parser.registerDcsHandler({ intermediates: "$", final: "q" }, swallow);
 	parser.registerDcsHandler({ intermediates: "+", final: "q" }, swallow);
-	for (const osc of [4, 10, 11, 12, 17, 19, 104]) parser.registerOscHandler(osc, (data) => data.includes("?"));
+	// Keep xterm's palette and default colors owned by `resolveTheme()` so neither `?` queries nor light-mode OSC 4/10/11
+	// sequences (e.g. from cached previews or a light Rex theme) can turn 256-color highlights white on a dark surface.
+	for (const osc of [4, 10, 11, 12, 17, 19, 104, 110, 111, 112]) parser.registerOscHandler(osc, swallow);
 	// Ignore terminal mouse-tracking DECSET modes so plain click-and-drag always highlights text without Shift.
 	parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) => {
 		const codes = params.filter((value): value is number => typeof value === "number");
@@ -304,25 +306,30 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		const fit = new FitAddon();
 		term.loadAddon(fit);
 		term.open(host);
-		// Drawn on a canvas: xterm's DOM renderer styles its cells and colors with `<style>` elements, which Pi's page
-		// drops (its CSP), leaving the text in the page's color. Without WebGL the DOM renderer is what remains.
-		let webgl: WebglAddon | undefined;
-		try {
-			const addon = new WebglAddon();
-			addon.onContextLoss(() => {
-				addon.dispose();
-				if (webgl === addon) webgl = undefined;
-			});
-			term.loadAddon(addon);
-			webgl = addon;
-		} catch {
-			webgl = undefined;
-		}
 		let socket: WebSocket | undefined;
 		let connecting = false;
 		let stopped = false;
 		let retry: ReturnType<typeof setTimeout> | undefined;
 		let lastSent: { readonly cols: number; readonly rows: number } | undefined;
+		// Drawn on a canvas: xterm's DOM renderer styles its cells and colors with `<style>` elements, which Pi's page
+		// drops (its CSP), leaving the text in the page's color. Re-attach WebGL if switching GPU apps (like Rex) loses it.
+		let webgl: WebglAddon | undefined;
+		const ensureWebgl = () => {
+			if (stopped || view.hidden || webgl !== undefined) return;
+			try {
+				const addon = new WebglAddon();
+				addon.onContextLoss(() => {
+					addon.dispose();
+					if (webgl === addon) webgl = undefined;
+				});
+				term.loadAddon(addon);
+				webgl = addon;
+				term.refresh(0, term.rows - 1);
+			} catch {
+				webgl = undefined;
+			}
+		};
+		ensureWebgl();
 		const sendSize = () => {
 			if (socket?.readyState !== WebSocket.OPEN) return;
 			if (lastSent !== undefined && lastSent.cols === term.cols && lastSent.rows === term.rows) return;
@@ -352,8 +359,25 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		};
 		const scrolled = term.onScroll(captureScroll);
 		const viewport = host.querySelector<HTMLElement>(".xterm-viewport");
+		const reclaimOnPointer = () => {
+			stopWheel();
+			ensureWebgl();
+			// Clicking back into Pi Roam after using the Rex app reclaims ownership and size without needing a keystroke.
+			if (theirs !== undefined && !view.hidden) {
+				lastSent = undefined;
+				refit();
+			}
+		};
+		const restoreOnReturn = () => {
+			if (stopped || view.hidden || document.visibilityState !== "visible") return;
+			ensureWebgl();
+			webgl?.clearTextureAtlas();
+			term.refresh(0, term.rows - 1);
+		};
 		viewport?.addEventListener("scroll", captureScroll, { passive: true });
-		viewport?.addEventListener("pointerdown", stopWheel, { passive: true });
+		host.addEventListener("pointerdown", reclaimOnPointer, { passive: true });
+		window.addEventListener("focus", restoreOnReturn);
+		document.addEventListener("visibilitychange", restoreOnReturn);
 		term.attachCustomWheelEventHandler((event) => {
 			if (event.ctrlKey) {
 				event.preventDefault();
@@ -508,6 +532,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 					foreground?: unknown;
 					background?: unknown;
 					cursor?: unknown;
+					palette?: unknown;
 				};
 				if (said.t === "preview") {
 					// The last screen kept, dimmed until the live one comes (screens.ts on the server).
@@ -536,8 +561,10 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 						fitTheirs();
 					}
 				} else if (said.t === "theme") {
-					// Rex's colors only where they are dark (theme.ts): a light Rex theme leaves agents on white.
-					term.options.theme = { ...term.options.theme, ...themeOf(said) };
+					// Rex's full theme (including 256-color palette) only when dark; switches back cleanly to DEFAULT_THEME when light.
+					term.options.theme = resolveTheme(said);
+					webgl?.clearTextureAtlas();
+					term.refresh(0, term.rows - 1);
 					syncSurface(host.parentElement);
 				} else if (said.t === "exit") say({ kind: "said", text: t("exited", String(said.code ?? "")) });
 				else if (said.t === "error") say({ kind: "said", text: said.message ?? t("noTerminals") });
@@ -576,6 +603,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			view.hidden = false;
 			lastSent = undefined;
 			box.append(host);
+			ensureWebgl();
 			syncSurface(box);
 			observer.disconnect();
 			observer.observe(box);
@@ -624,8 +652,10 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
 			observer.disconnect();
 			host.removeEventListener("contextmenu", rightClick);
+			host.removeEventListener("pointerdown", reclaimOnPointer);
 			viewport?.removeEventListener("scroll", captureScroll);
-			viewport?.removeEventListener("pointerdown", stopWheel);
+			window.removeEventListener("focus", restoreOnReturn);
+			document.removeEventListener("visibilitychange", restoreOnReturn);
 			host.remove();
 			selectionChanged.dispose();
 			scrolled.dispose();

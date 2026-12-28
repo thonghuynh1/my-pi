@@ -1,6 +1,8 @@
 # my-pi's Pi Roam plugins
 
-Nine Pi Roam plugins, installed together as one plugin source: agent-launcher, background-jobs, cockpit, file-tools, orca-sidebar, subagent-default, usage, workspaces, and browser.
+Ten Pi Roam plugins, installed together as one plugin source: agent-launcher, background-jobs, cockpit, file-tools, github, orca-sidebar, subagent-default, usage, workspaces, and browser.
+
+`github/` (GitHub beside the sidebar's Inbox: PR radar, issues, PRs, agent reviews) needs the `gh` CLI signed in on the computer Pi runs on.
 
 `browser/` is [badlogic/pi-roam-browser](https://github.com/badlogic/pi-roam-browser) (Chromium beside the chat), kept as a git submodule. Don't also install it as a separate plugin source: both claim the name `rolandkakonyi.browser`.
 

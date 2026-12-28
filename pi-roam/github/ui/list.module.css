@@ -1,0 +1,102 @@
+/* The Issues and PRs tabs' own pieces; the table itself uses github.module.css. */
+
+/* The search box's clear button. */
+.clear {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--semantic-color-text-secondary);
+	cursor: pointer;
+}
+
+.clear:hover {
+	color: var(--semantic-color-text-primary);
+}
+
+/* A menu trigger drawn by its content alone (the status pill). */
+.bare {
+	display: inline-flex;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+
+/* The assignees' avatars as a menu trigger. */
+.assignees {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	block-size: 30px;
+	padding-inline: 5px;
+	border: 0;
+	border-radius: 15px;
+	background: none;
+	color: var(--semantic-color-text-secondary);
+	font: inherit;
+	cursor: pointer;
+}
+
+.assignees:hover {
+	background: var(--semantic-color-background-hover, rgb(127 127 127 / 0.12));
+}
+
+.none {
+	padding-inline: 4px;
+	color: var(--semantic-color-text-tertiary, var(--semantic-color-text-secondary));
+}
+
+.pager {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	block-size: 60px;
+	border-block-start: 1px solid var(--semantic-color-border-default, rgb(127 127 127 / 0.3));
+}
+
+.nav,
+.page {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	block-size: 34px;
+	border: 0;
+	border-radius: 8px;
+	background: none;
+	color: var(--semantic-color-text-primary);
+	font: inherit;
+	font-size: 14px;
+	cursor: pointer;
+}
+
+.nav {
+	padding-inline: 12px;
+}
+
+.nav:disabled {
+	color: var(--semantic-color-text-tertiary, var(--semantic-color-text-secondary));
+	cursor: default;
+}
+
+.page {
+	inline-size: 34px;
+	color: var(--semantic-color-text-secondary);
+}
+
+.nav:hover:not(:disabled),
+.page:hover:not([data-on]) {
+	background: var(--semantic-color-background-hover, rgb(127 127 127 / 0.12));
+}
+
+.page[data-on] {
+	background: var(--semantic-color-text-primary);
+	color: var(--semantic-color-background-primary, Canvas);
+}

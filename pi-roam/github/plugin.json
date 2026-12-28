@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "tp.github",
+	"version": "0.1.0",
+	"title": "GitHub",
+	"description": "GitHub next to the Coding sidebar's Inbox: your PR radar with unseen feedback, a repo's issues, pull requests and projects, and each one's thread, checks and files, through the gh CLI.",
+	"requires": ["pi.coding", "pi.sessions", "pi.environments"]
+}

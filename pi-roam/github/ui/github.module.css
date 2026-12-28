@@ -1,0 +1,642 @@
+/* The GitHub modal, in the theme's colours (Herdr's issues mod's table look). */
+
+.modal.modal {
+	display: flex;
+	flex-direction: column;
+	inline-size: min(92vw, 1280px);
+	max-inline-size: 92vw;
+	block-size: min(90vh, 960px);
+	max-block-size: 90vh;
+	padding: 0;
+	overflow: hidden;
+}
+
+.frame {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 12px;
+	min-block-size: 0;
+	padding: 14px 20px 16px;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.topBar {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 10px;
+	block-size: 36px;
+}
+
+.close,
+.mark {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 32px;
+	block-size: 32px;
+	border: 0;
+	border-radius: 8px;
+	background: none;
+	color: var(--semantic-color-text-secondary);
+}
+
+.close {
+	cursor: pointer;
+}
+
+.close:hover {
+	background: var(--semantic-color-background-hover, rgb(127 127 127 / 0.12));
+	color: var(--semantic-color-text-primary);
+}
+
+.mark {
+	border: 1px solid var(--semantic-color-border-default, rgb(127 127 127 / 0.3));
+	color: var(--semantic-color-text-primary);
+}
+
+.where {
+	display: inline-flex;
+	align-items: center;
+	block-size: 30px;
+	margin: 0;
+	padding-inline: 12px;
+	border: 1px solid var(--semantic-color-border-default, rgb(127 127 127 / 0.3));
+	border-radius: 8px;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.starting {
+	margin-inline-start: auto;
+	border: 0;
+	background: none;
+	font: inherit;
+	text-align: end;
+	cursor: pointer;
+	color: var(--semantic-color-text-secondary);
+}
+
+.starting[data-failed] {
+	color: #f85149;
+}
+
+.tabs {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.segment {
+	display: inline-flex;
+	align-items: center;
+	block-size: 32px;
+	padding-inline: 14px;
+	border: 0;
+	border-radius: 8px;
+	background: var(--semantic-color-background-secondary, rgb(127 127 127 / 0.1));
+	color: var(--semantic-color-text-primary);
+	font: inherit;
+	cursor: pointer;
+}
+
+.segment:hover {
+	background: var(--semantic-color-background-hover, rgb(127 127 127 / 0.18));
+}
+
+.segment[data-on] {
+	background: var(--semantic-color-text-primary);
+	color: var(--semantic-color-background-primary, Canvas);
+	font-weight: 600;
+}
+
+.btn {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+	block-size: 32px;
+	padding-inline: 12px;
+	border: 1px solid var(--semantic-color-border-default, rgb(127 127 127 / 0.3));
+	border-radius: 8px;
+	background: var(--semantic-color-background-primary, Canvas);
+	color: var(--semantic-color-text-primary);
+	font: inherit;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.btn:hover:not(:disabled) {
+	background: var(--semantic-color-background-hover, rgb(127 127 127 / 0.12));
+}
+
+.btn:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.btn[data-square] {
+	justify-content: center;
+	inline-size: 32px;
+	padding: 0;
+}
+
+.btn[data-solid] {
+	border-color: var(--semantic-color-text-primary);
+	background: var(--semantic-color-text-primary);
+	color: var(--semantic-color-background-primary, Canvas);
+	font-weight: 500;
+}
+
+.card {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-block-size: 0;
+	overflow: hidden;
+	border: 1px solid var(--semantic-color-border-default, rgb(127 127 127 / 0.3));
+	border-radius: 12px;
+	background: var(--semantic-color-background-secondary, transparent);
+}
+
+.cardHead {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 8px;
+	padding: 14px 18px 0;
+}
+
+.cardTitle {
+	font-weight: 600;
+	font-size: 14px;
+}
+
+.cardSub {
+	display: flex;
+	flex: none;
+	gap: 8px;
+	padding: 8px 18px;
+	color: var(--semantic-color-text-tertiary, var(--semantic-color-text-secondary));
+	font-size: 11px;
+}
+
+.toolbar {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 8px;
+	padding: 12px 18px;
+}
+
+.search {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 10px;
+	min-inline-size: 0;
+	block-size: 34px;
+	padding-inline: 12px;
+	border: 1px solid var(--semantic-color-border-default, rgb(127 127 127 / 0.3));
+	border-radius: 8px;
+	background: var(--semantic-color-background-primary, Canvas);
+	color: var(--semantic-color-text-secondary);
+}
+
+.search input {
+	flex: 1;
+	min-inline-size: 0;
+	border: 0;
+	outline: 0;
+	background: none;
+	color: var(--semantic-color-text-primary);
+	font: inherit;
+}
+
+.grow {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.muted {
+	color: var(--semantic-color-text-secondary);
+}
+
+.warning {
+	flex: none;
+	padding: 0 18px 8px;
+	color: #db6d28;
+	font-size: 12px;
+	white-space: pre-line;
+}
+
+.error {
+	flex: none;
+	padding: 0 18px 8px;
+	color: #f85149;
+	font-size: 12px;
+	white-space: pre-line;
+}
+
+.tableHead,
+.row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding-inline: 18px;
+	border-block-end: 1px solid var(--semantic-color-border-default, rgb(127 127 127 / 0.2));
+}
+
+.tableHead {
+	flex: none;
+	block-size: 40px;
+	color: var(--semantic-color-text-tertiary, var(--semantic-color-text-secondary));
+	font-weight: 600;
+	font-size: 11px;
+}
+
+.rows {
+	flex: 1;
+	min-block-size: 0;
+	overflow-y: auto;
+}
+
+.row {
+	min-block-size: 72px;
+	padding-block: 10px;
+	background: var(--semantic-color-background-primary, Canvas);
+	cursor: pointer;
+}
+
+.row:hover {
+	background: var(--semantic-color-background-hover, rgb(127 127 127 / 0.08));
+}
+
+.colId {
+	display: flex;
+	flex: none;
+	inline-size: 96px;
+}
+
+.colCi {
+	display: flex;
+	flex: none;
+	inline-size: 44px;
+}
+
+.colAssignees {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 4px;
+	inline-size: 120px;
+}
+
+.colStatus {
+	display: flex;
+	flex: none;
+	inline-size: 120px;
+}
+
+.colUpdated {
+	display: flex;
+	flex: none;
+	inline-size: 130px;
+	font-size: 12px;
+}
+
+.colActions,
+.colActionsWide {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+	inline-size: 280px;
+}
+
+.colActionsWide {
+	inline-size: 340px;
+}
+
+.titleCell {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 4px;
+	min-inline-size: 0;
+}
+
+.title {
+	overflow: hidden;
+	font-size: 14px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.context {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	overflow: hidden;
+	color: var(--semantic-color-text-secondary);
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.assignment,
+.hiddenTag {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	block-size: 20px;
+	padding-inline: 7px;
+	border-radius: 10px;
+	background: var(--semantic-color-background-secondary, rgb(127 127 127 / 0.12));
+	font-size: 11px;
+}
+
+.assignment[data-team] {
+	color: #a371f7;
+}
+
+.hiddenTag {
+	background: #db6d281a;
+	color: #db6d28;
+}
+
+.feedback {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--semantic-color-text-secondary);
+	font-size: 12px;
+}
+
+.feedback strong {
+	color: #db6d28;
+}
+
+.pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	block-size: 26px;
+	padding-inline: 8px;
+	border: 1px solid;
+	border-radius: 13px;
+	font: inherit;
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+button.pill {
+	cursor: pointer;
+}
+
+.idBadge {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	block-size: 26px;
+	padding-inline: 8px;
+	border: 1px solid var(--semantic-color-border-default, rgb(127 127 127 / 0.3));
+	border-radius: 6px;
+	color: var(--semantic-color-text-secondary);
+	font-size: 12px;
+}
+
+.label {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	block-size: 20px;
+	padding-inline: 8px;
+	border: 1px solid;
+	border-radius: 10px;
+	font-size: 11px;
+	white-space: nowrap;
+}
+
+.avatar {
+	position: relative;
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	border-radius: 50%;
+	background: var(--semantic-color-background-secondary, rgb(127 127 127 / 0.2));
+	color: var(--semantic-color-text-secondary);
+	font-size: 10px;
+}
+
+.avatar img {
+	position: absolute;
+	inset: 0;
+	inline-size: 100%;
+	block-size: 100%;
+}
+
+.spinner {
+	display: inline-block;
+	border: 2px solid currentcolor;
+	border-inline-end-color: transparent;
+	border-radius: 50%;
+	animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.empty {
+	padding: 40px 18px;
+	color: var(--semantic-color-text-tertiary, var(--semantic-color-text-secondary));
+	font-size: 12px;
+	text-align: center;
+}
+
+.menuTrigger {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	min-inline-size: 28px;
+	block-size: 28px;
+	padding-inline: 4px;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: var(--semantic-color-text-secondary);
+	font: inherit;
+	cursor: pointer;
+}
+
+.menuTrigger:hover {
+	background: var(--semantic-color-background-hover, rgb(127 127 127 / 0.12));
+	color: var(--semantic-color-text-primary);
+}
+
+.menu {
+	max-block-size: 460px;
+	min-inline-size: 220px;
+	max-inline-size: 420px;
+	overflow-y: auto;
+}
+
+.menuTitle {
+	padding: 8px 8px 3px;
+	color: var(--semantic-color-text-tertiary, var(--semantic-color-text-secondary));
+	font-weight: 600;
+	font-size: 11px;
+}
+
+.menuCheck {
+	flex: none;
+	inline-size: 14px;
+	color: var(--semantic-color-text-accent, #4493f8);
+}
+
+.menuText {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.menuLabel,
+.menuHint {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.menuHint {
+	color: var(--semantic-color-text-secondary);
+	font-size: 11px;
+}
+
+.repoDot {
+	inline-size: 8px;
+	block-size: 8px;
+	border-radius: 2px;
+	background: var(--semantic-color-text-secondary);
+}
+
+.repoMenu {
+	display: flex;
+	flex-direction: column;
+	inline-size: 420px;
+	max-block-size: 480px;
+	padding: 0;
+	overflow: hidden;
+}
+
+.repoSearch {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 8px;
+	block-size: 42px;
+	padding-inline: 12px;
+	border-block-end: 1px solid var(--semantic-color-border-default, rgb(127 127 127 / 0.3));
+	color: var(--semantic-color-text-secondary);
+}
+
+.repoSearch input {
+	flex: 1;
+	border: 0;
+	outline: 0;
+	background: none;
+	color: var(--semantic-color-text-primary);
+	font: inherit;
+}
+
+.repoList {
+	flex: 1;
+	min-block-size: 0;
+	padding: 6px;
+	overflow-y: auto;
+}
+
+.repoRow {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	inline-size: 100%;
+	min-block-size: 34px;
+	padding-inline: 8px;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: var(--semantic-color-text-primary);
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.repoRow:hover {
+	background: var(--semantic-color-background-hover, rgb(127 127 127 / 0.12));
+}
+
+.repoName {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.buttonLabel {
+	flex: 1;
+	min-inline-size: 0;
+	text-align: start;
+}
+
+.buttonCount {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-inline-size: 18px;
+	block-size: 18px;
+	padding-inline: 5px;
+	border-radius: 9px;
+	background: #db6d28;
+	color: #fff;
+	font-weight: 600;
+	font-size: 11px;
+}
+
+/* The sidebar's GitHub line: as wide as the header's other lines, its label then its count at the end. */
+.railButton.railButton {
+	inline-size: 100%;
+}
+
+.railLine {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 6px;
+	min-inline-size: 0;
+}
+
+.pick {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	inline-size: 20px;
+}
+
+.pick input {
+	inline-size: 15px;
+	block-size: 15px;
+	cursor: pointer;
+}

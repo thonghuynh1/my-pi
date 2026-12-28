@@ -1,0 +1,93 @@
+.bar {
+	display: flex;
+	align-items: center;
+	min-inline-size: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.bar .summary {
+	max-inline-size: 100%;
+	border-radius: var(--semantic-dimension-radius-small);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.summaryTitle {
+	overflow: hidden;
+	color: var(--semantic-color-text-primary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.count::before {
+	content: " · ";
+}
+
+.trayPlace {
+	padding-block-end: var(--semantic-dimension-space-gap-small);
+}
+
+.tray {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	inline-size: min(36rem, calc(100vw - 2rem));
+	max-block-size: 22rem;
+	padding: var(--semantic-dimension-space-padding-medium);
+}
+
+.trayTitle {
+	margin: 0;
+	font: var(--semantic-typography-ui-label);
+}
+
+.list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+	list-style: none;
+}
+
+.row {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.rowText {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.rowHead {
+	display: flex;
+	gap: var(--semantic-dimension-space-gap-small);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.jobId {
+	color: var(--semantic-color-text-primary);
+}
+
+.elapsed {
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.command {
+	overflow: hidden;
+	color: var(--semantic-color-text-secondary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.error {
+	color: var(--semantic-color-text-negative, var(--semantic-color-text-secondary));
+	font: var(--semantic-typography-ui-secondary);
+}

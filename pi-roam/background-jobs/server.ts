@@ -19,11 +19,11 @@ import {
 	untilAborted,
 } from "@earendil-works/pi-roam/v1";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { OneThing, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { admitOwner, OneThing, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { agentsHoldWork } from "@earendil-works/pi-roam/v1/server/control";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { JobBook } from "./book.ts";
-import { Jobs } from "./contract.ts";
+import { Jobs, type RunningJob, RunningJobs } from "./contract.ts";
 import { bashShell } from "./core/shell.ts";
 import { jobsRoot } from "./core/store.ts";
 import { type Answer, inputJob, jobStatus, killJob, listJobs, runJob } from "./core/tools.ts";
@@ -110,5 +110,35 @@ export default defineFacet((host) => {
 			admit: (_params, principal) =>
 				constant(principal.kind === "worker" ? allow({ session: principal.session }) : NOT_WORKER),
 		},
+	);
+	// The owners' pages: every session's running jobs, read from the book as it looks, and Stop.
+	host.serve(
+		RunningJobs,
+		(_params, _principal, _admitted, self) => {
+			const jobs = self.writable<RunningJob[]>([]);
+			const read = () => {
+				const now = (book?.runningJobs() ?? []) as RunningJob[];
+				if (JSON.stringify(now) !== JSON.stringify(jobs.value)) jobs.set(now);
+			};
+			self.onLive(async (ctx) => {
+				read();
+				const timer = setInterval(read, LOOK_MS);
+				try {
+					await untilAborted(ctx);
+				} finally {
+					clearInterval(timer);
+				}
+			});
+			return {
+				jobs: self.derive([jobs], ([now]) => now),
+				kill: async ({ session, jobId }) => {
+					if (book === undefined) throw new Error("background jobs: still starting, try again in a moment");
+					const answer = said(killJob(book.of(session), { jobId }));
+					read();
+					return answer;
+				},
+			};
+		},
+		{ admit: admitOwner },
 	);
 });

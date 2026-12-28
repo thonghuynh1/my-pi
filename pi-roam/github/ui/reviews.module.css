@@ -1,0 +1,143 @@
+.tab {
+	gap: 18px;
+	padding: 16px 18px;
+	overflow-y: auto;
+}
+
+.section {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.sent,
+.recipe {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 8px 12px;
+	border: 1px solid var(--semantic-color-border-default, rgb(127 127 127 / 0.3));
+	border-radius: 8px;
+	background: var(--semantic-color-background-primary, Canvas);
+}
+
+.recipeName {
+	font-weight: 600;
+}
+
+.badge {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+	block-size: 22px;
+	padding-inline: 8px;
+	border: 1px solid #4493f880;
+	border-radius: 11px;
+	background: #4493f81a;
+	color: #4493f8;
+	font: inherit;
+	font-size: 11px;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.badge[data-state="ready"] {
+	border-color: #db6d2899;
+	background: #db6d281a;
+	color: #db6d28;
+}
+
+.badge[data-state="done"] {
+	border-color: #3fb95099;
+	background: #3fb9501a;
+	color: #3fb950;
+}
+
+.badge[data-state="failed"] {
+	border-color: #f8514999;
+	background: #f851491a;
+	color: #f85149;
+}
+
+.dot {
+	inline-size: 6px;
+	block-size: 6px;
+	border-radius: 50%;
+	background: currentcolor;
+	animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+	50% {
+		opacity: 0.3;
+	}
+}
+
+.editor {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px 16px;
+	padding: 14px;
+	border: 1px solid var(--semantic-color-border-default, rgb(127 127 127 / 0.3));
+	border-radius: 10px;
+	background: var(--semantic-color-background-primary, Canvas);
+}
+
+.field {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-inline-size: 0;
+}
+
+.field > span {
+	color: var(--semantic-color-text-secondary);
+	font-size: 12px;
+}
+
+.field input,
+.field select,
+.field textarea {
+	padding: 6px 8px;
+	border: 1px solid var(--semantic-color-border-default, rgb(127 127 127 / 0.3));
+	border-radius: 6px;
+	background: var(--semantic-color-background-primary, Canvas);
+	color: var(--semantic-color-text-primary);
+	font: inherit;
+}
+
+.model {
+	min-block-size: 32px;
+}
+
+.preview {
+	grid-column: 1 / -1;
+	padding: 8px 10px;
+	border-radius: 6px;
+	background: var(--semantic-color-background-secondary, rgb(127 127 127 / 0.08));
+	font-size: 12px;
+	white-space: pre-wrap;
+}
+
+.actions {
+	display: flex;
+	grid-column: 1 / -1;
+	align-items: center;
+	gap: 8px;
+}

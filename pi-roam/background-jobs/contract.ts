@@ -1,7 +1,7 @@
 // What a session's worker asks the server: its agents' bg_* calls. The jobs are the server's, since a worker may stop
 // while a job runs.
 
-import { bool, int, method, num, obj, opt, Server, SessionId, str } from "@earendil-works/pi-roam/v1";
+import { arr, bool, int, method, num, obj, opt, Server, SessionId, type Static, str } from "@earendil-works/pi-roam/v1";
 import { backgroundJobsPlugin } from "./plugin.ts";
 
 const JobId = str({ min: 1, max: 40 });
@@ -35,5 +35,21 @@ export const Jobs = backgroundJobsPlugin.remote("jobs", {
 		input: method(obj({ jobId: JobId, input: str() }), Said),
 		/** How many of the session's jobs run. */
 		running: method(obj({}), obj({ count: int() })),
+	},
+});
+
+/** A job that runs now, in `session`; `startedAt` in epoch milliseconds. */
+export const RunningJob = obj({ session: SessionId, id: JobId, command: str(), startedAt: num() });
+export type RunningJob = Static<typeof RunningJob>;
+
+/** Every session's running jobs, for the Pi's owners' pages: the composer's chip, and Stop. */
+export const RunningJobs = backgroundJobsPlugin.remote("running", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { jobs: arr(RunningJob) },
+	methods: {
+		kill: method(obj({ session: SessionId, jobId: JobId }), Said),
 	},
 });

@@ -116,6 +116,13 @@ export class JobBook {
 		}
 	}
 
+	/** The jobs running now in every open session (a session with one running stays open). */
+	runningJobs(): { session: string; id: string; command: string; startedAt: number }[] {
+		return [...this.#open].flatMap(([session, jobs]) =>
+			jobs.running().map(({ id, command, startedAt }) => ({ session, id, command, startedAt })),
+		);
+	}
+
 	/** Lets go of every session; the jobs go on. */
 	close(): void {
 		for (const jobs of this.#open.values()) jobs.close();

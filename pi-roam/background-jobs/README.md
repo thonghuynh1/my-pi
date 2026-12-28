@@ -5,6 +5,8 @@ you go on chatting. When a command ends, its result reaches the agent as a messa
 one. Jobs outlive Pi: what ended while Pi was down is told once it is up again.
 
 - Tools: `bg_run`, `bg_status`, `bg_list`, `bg_kill`, `bg_input`, for a session's main agent (not its subagents).
+- While a session's jobs run, a chip in its composer's footer says so ("Background jobs · 2 running"), as the
+  subagents' bar does; its press lists them (id, command, how long it runs) with Stop. For the Pi's owners.
 - Commands run in bash, in the session's folder, on the computer Pi runs on. A session working on another machine is
   refused, and so are agents without Work on This device.
 - While a job runs, the main agent's `sleep` in bash is refused: it would only wait for what is told anyway.

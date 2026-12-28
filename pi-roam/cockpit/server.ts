@@ -112,12 +112,12 @@ export default defineFacet((host, self) => {
 							if (plans === undefined) return say({ status: "none", problem: "", plans: [], url: "" });
 							// The files' last changes say whether there is anything to read again.
 							const now = JSON.stringify([
-								plans.root,
+								plans.roots,
 								plans.folders,
 								await Promise.all(plans.folders.map(lastChange)),
 							]);
 							if (now === seen && state.value.status === "ready") return;
-							const read = await viewer.read(plans.root);
+							const read = await viewer.read(plans.roots);
 							const all = await Promise.all(read.plans.map(planOf));
 							const at = Date.now();
 							all.sort(

@@ -20,9 +20,9 @@ const webDir = join(checkout, "dist/web");
 /** By key: a repo's root and the hub telling its pages of changes. */
 const repos = new Map();
 
-/** What code-viewer reads of the plans under `root`: decisions, tests, feedback and wires. */
-async function read(root) {
-	const { byId, items } = await scan.scanPlanSpecs([root]);
+/** What code-viewer reads of the plans under `roots`: decisions, tests, feedback and wires. */
+async function read(roots) {
+	const { byId, items } = await scan.scanPlanSpecs(roots);
 	return Promise.all(
 		items.map(async (item) => {
 			const { specPath, coveragePath } = byId.get(item.id);
@@ -61,9 +61,9 @@ async function read(root) {
 	);
 }
 
-/** The plans under `root` as code-viewer lists them, `plan` first: a page opens the first one. */
-async function index(root, plan) {
-	const { items, scanMs } = await scan.scanPlanSpecs([root]);
+/** The plans under `roots` as code-viewer lists them, `plan` first: a page opens the first one. */
+async function index(roots, plan) {
+	const { items, scanMs } = await scan.scanPlanSpecs(roots);
 	return { items: [...items.filter(({ id }) => id === plan), ...items.filter(({ id }) => id !== plan)], scanMs };
 }
 
@@ -94,11 +94,11 @@ const server = createServer(async (request, response) => {
 		const page = url.searchParams.has("at") ? url : new URL(request.headers.referer ?? origin);
 		const repo = repos.get(page.searchParams.get("at"));
 		if (repo !== undefined || url.pathname.startsWith("/assets/") || url.pathname === "/favicon.ico") {
-			if (url.pathname === "/cockpit/summary") return to.sendJson(200, await read(repo.root));
+			if (url.pathname === "/cockpit/summary") return to.sendJson(200, await read(repo.roots));
 			if (url.pathname === "/api/plans/index")
-				return to.sendJson(200, await index(repo.root, page.searchParams.get("plan")));
+				return to.sendJson(200, await index(repo.roots, page.searchParams.get("plan")));
 			const context = {
-				roots: repo === undefined ? [] : [repo.root],
+				roots: repo === undefined ? [] : repo.roots,
 				hub: repo?.hub,
 				webDir,
 			};
@@ -136,8 +136,9 @@ if (origin === "") {
 
 const lines = createInterface({ input: process.stdin });
 lines.on("line", (line) => {
-	const { key, root } = JSON.parse(line);
-	if (!repos.has(key)) repos.set(key, { root, hub: createProjectionsHub([root]) });
+	const { key, root, roots } = JSON.parse(line);
+	const list = Array.isArray(roots) ? roots : [root];
+	if (!repos.has(key)) repos.set(key, { roots: list, hub: createProjectionsHub(list) });
 	console.log(JSON.stringify({ key }));
 });
 lines.on("close", () => process.exit(0));

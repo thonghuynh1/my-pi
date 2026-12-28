@@ -71,18 +71,18 @@ export class Viewer {
 		);
 	}
 
-	/** The plans under `root`, and the address of its cockpit. */
-	async read(root: string): Promise<{ url: string; plans: readonly Read[] }> {
+	/** The plans under `roots`, and the address of their cockpit. */
+	async read(roots: readonly string[]): Promise<{ url: string; plans: readonly Read[] }> {
 		this.#running ??= this.#start();
 		const starting = this.#running;
 		const { process, origin, named } = await starting.catch((error: unknown) => {
 			if (this.#running === starting) this.#running = undefined;
 			throw error;
 		});
-		const key = createHash("sha256").update(root).digest("hex").slice(0, 16);
+		const key = createHash("sha256").update(roots.join("\0")).digest("hex").slice(0, 16);
 		if (!named.has(key)) {
 			named.add(key);
-			process.stdin?.write(`${JSON.stringify({ key, root })}\n`);
+			process.stdin?.write(`${JSON.stringify({ key, roots })}\n`);
 		}
 		let answer: Response | undefined;
 		// The line just written may be behind the first request.

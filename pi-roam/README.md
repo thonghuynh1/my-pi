@@ -1,6 +1,8 @@
 # my-pi's Pi Roam plugins
 
-Eight Pi Roam plugins, installed together as one plugin source: agent-launcher, background-jobs, cockpit, file-tools, orca-sidebar, subagent-default, usage, workspaces.
+Nine Pi Roam plugins, installed together as one plugin source: agent-launcher, background-jobs, cockpit, file-tools, orca-sidebar, subagent-default, usage, workspaces, and browser.
+
+`browser/` is [badlogic/pi-roam-browser](https://github.com/badlogic/pi-roam-browser) (Chromium beside the chat), kept as a git submodule. Don't also install it as a separate plugin source: both claim the name `rolandkakonyi.browser`.
 
 ## Install on a computer
 
@@ -8,7 +10,7 @@ Needs Pi Roam (1.10 or later) running, and Rex for agent-launcher.
 
 1. Windows only, once: turn on Developer Mode (Settings → System → For developers). Pi Roam links a folder source
    with a symlink, which Windows refuses without it.
-2. Clone my-pi, then install the plugins' dependencies (Pi Roam itself is not installed: the running Pi gives it):
+2. Clone my-pi with its submodules (`git clone --recurse-submodules …`, or `git submodule update --init` in a clone you already have), then install the plugins' dependencies (Pi Roam itself is not installed: the running Pi gives it):
 
    ```sh
    cd my-pi/pi-roam
@@ -23,7 +25,7 @@ Needs Pi Roam (1.10 or later) running, and Rex for agent-launcher.
 
 ## Update
 
-`git pull`, then `npm install` again if a `package.json` changed, then `pi-roam apply` (or Apply on the Plugins page).
+`git pull` and `git submodule update --init`, then `npm install` again if a `package.json` changed, then `pi-roam apply` (or Apply on the Plugins page).
 
 ## Develop
 

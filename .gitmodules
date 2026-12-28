@@ -1,0 +1,3 @@
+[submodule "pi-roam/browser"]
+	path = pi-roam/browser
+	url = https://github.com/badlogic/pi-roam-browser

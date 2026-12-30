@@ -1,8 +1,0 @@
-{
-	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "tp.my-reflex",
-	"version": "0.1.0",
-	"title": "My Reflex (Turn-0 memory recall)",
-	"description": "Runs local aiNho before-work memory recall on Turn 0 of main conversations via ~/.agent-memory/reflex/turn0-core.mjs.",
-	"requires": ["pi.harness", "pi.sessions"]
-}

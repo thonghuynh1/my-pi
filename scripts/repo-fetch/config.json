@@ -1,12 +1,17 @@
 {
-  "reposRoot": "C:\\GitRepos",
+  "reposRoot": "F:\\MyWork",
   "repos": [
-    "Tickets",
-    "Activities",
-    "Messages",
-    "Documents",
-    "MailRouter",
-    "Core"
+    "my-home",
+    "my-pi",
+    "pi-selftools",
+    "hackathon-grill-me",
+    "aiNho",
+    "tstack",
+    "tstack-ui-kit",
+    "tkitchen",
+    "code-viewer",
+    "ts-template",
+    "es"
   ],
   "timeoutSeconds": 60
 }

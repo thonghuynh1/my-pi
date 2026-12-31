@@ -32,7 +32,10 @@ export const Installed = agentLauncherPlugin.remote("installed", {
 	methods: { find: method(obj({}), obj({ agents: arr(str()) })) },
 });
 
-/** An agent the launcher started that still runs (`shell`: a plain shell, always idle); `since`: when it came into its state. */
+/**
+ * An agent the launcher started that still runs (`shell`: a plain shell, always idle); `since`: when it came into its state;
+ * `linked`: whether its session still exists (false: the session was removed, so the sidebar has no row to put it under).
+ */
 export const RunningAgent = obj({
 	session: SessionId,
 	terminal: RexTerminal,
@@ -40,6 +43,7 @@ export const RunningAgent = obj({
 	state: oneOf("working", "needs", "done", "idle"),
 	since: EpochMs,
 	shell: bool(),
+	linked: bool(),
 });
 export type RunningAgent = Static<typeof RunningAgent>;
 
@@ -48,7 +52,7 @@ export const Launched = obj({ session: SessionId, terminal: RexTerminal, shell: 
 
 /** The agents running in every session, for the Pi's owners: their states come from the terminals' screens. */
 export const RunningAgents = agentLauncherPlugin.remote("running", {
-	version: 4,
+	version: 5,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -58,6 +62,8 @@ export const RunningAgents = agentLauncherPlugin.remote("running", {
 		launched: method(Launched),
 		/** Says the person looked at the agent in `terminal`: one that is done is idle. */
 		seen: method(obj({ terminal: RexTerminal })),
+		/** Binds the agent in `terminal` to `session` (an existing session): how an unlinked agent gets a home again. */
+		move: method(obj({ terminal: RexTerminal, session: SessionId })),
 	},
 });
 
@@ -118,7 +124,10 @@ export const SessionAgents = agentLauncherPlugin.remote("session-agents", {
 			obj({ started: bool(), name: str(), terminal: str(), why: str() }),
 		),
 		/** Types `text` into the terminal of the session's agent named `to`; `why` it was not, if not. */
-		send: method(obj({ to: str({ min: 1, max: 60 }), text: str({ min: 1, max: 8000 }) }), obj({ sent: bool(), why: str() })),
+		send: method(
+			obj({ to: str({ min: 1, max: 60 }), text: str({ min: 1, max: 8000 }) }),
+			obj({ sent: bool(), why: str() }),
+		),
 		/** Stops the session's agent named `name`, closing its Rex terminal and dropping any pending reply. */
 		stop: method(obj({ name: str({ min: 1, max: 60 }) }), obj({ stopped: bool(), why: str() })),
 	},

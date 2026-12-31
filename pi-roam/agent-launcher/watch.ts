@@ -8,23 +8,26 @@ import {
 	arr,
 	bool,
 	type Context,
+	type Ctx,
 	contribute,
 	type EpochMs,
 	epochNow,
 	type FacetHost,
+	invalid,
 	method,
 	obj,
 	oneOf,
 	type PiRoamPrincipal,
 	reportError,
-	type SessionId,
+	SessionId,
 	str,
 	untilAborted,
 } from "@earendil-works/pi-roam/v1";
-import { matchesHash, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
-import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { matchesHash, ServerRuntime, WorkspaceKindOf } from "@earendil-works/pi-roam/v1/server";
+import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { dropFiles, hooksFolderOf, pruneFiles } from "./bridge-files.ts";
 import { Launched, RexTerminal, RunningAgent } from "./contract.ts";
+import { startLooking } from "./core/look-loop.ts";
 import { RexSubagentCoordinator, type SubagentEntry } from "./core/subagent-lifecycle.ts";
 import { detect } from "./detect.ts";
 import { agentLauncherPlugin } from "./plugin.ts";
@@ -41,7 +44,7 @@ const MISSING_STEADY = 2;
 
 /** The watch as `RunningAgents` reads it. */
 export const AgentWatch = agentLauncherPlugin.local("watch", {
-	version: 6,
+	version: 7,
 	params: {},
 	members: {
 		agents: arr(RunningAgent),
@@ -69,11 +72,14 @@ export const AgentWatch = agentLauncherPlugin.local("watch", {
 		/** The command line `terminal`'s agent was started with, as typed (resume.ts). */
 		line: method(obj({ terminal: RexTerminal, line: str() })),
 		seen: method(obj({ terminal: RexTerminal })),
+		/** Binds `terminal`'s agent to `session`, which has to be an existing session. */
+		move: method(obj({ terminal: RexTerminal, session: SessionId })),
 	},
 });
 
 type Watched = {
-	readonly session: SessionId;
+	/** Its session; changed only by `move`. */
+	session: SessionId;
 	/** A plain shell: idle, its prompt no end of an agent. */
 	readonly shell: boolean;
 	track: Track;
@@ -136,7 +142,11 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 				if (agent === undefined) continue;
 				try {
 					const result = await coordinator.reconcile(terminal, async (name, record) => {
-						if (record.conversationId && isConversationId(record.conversationId) && conversations.get(terminal) !== record.conversationId) {
+						if (
+							record.conversationId &&
+							isConversationId(record.conversationId) &&
+							conversations.get(terminal) !== record.conversationId
+						) {
 							conversations.set(terminal, record.conversationId);
 							await store.conversation({ terminal, conversation: record.conversationId }, ctx);
 						}
@@ -159,6 +169,31 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			}
 			return undefined;
 		};
+		/**
+		 * Whether each watched agent's session still exists, read live (`WorkspaceKindOf` is null once a workspace is removed).
+		 * A binding is restored from the store as it was saved, so a session removed meanwhile leaves its agent with no row in
+		 * the sidebar: it is published unlinked and the page offers to move it. One hold per session, for the watch's life.
+		 */
+		const kinds = new Map<SessionId, { readonly kind: { readonly value: string | null } }>();
+		const linkedOf = (session: SessionId): boolean => {
+			const held = kinds.get(session);
+			if (held === undefined) return true;
+			try {
+				return held.kind.value !== null;
+			} catch {
+				return true;
+			}
+		};
+		const holdKinds = async (ctx: Ctx<PiRoamPrincipal>) => {
+			for (const { session } of watched.values()) {
+				if (kinds.has(session)) continue;
+				try {
+					kinds.set(session, await ctx.get(WorkspaceKindOf, { workspace: session }));
+				} catch (error) {
+					reportError("agent launcher: whether a session still exists could not be read", error);
+				}
+			}
+		};
 		const resumes = new Resumes();
 		/** When the Rex server last seen started; undefined until read from the store. */
 		let rexStarted: string | undefined;
@@ -178,7 +213,9 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 		};
 		const tell = () => {
 			const now = [...watched].flatMap(([terminal, { session, shell, name, track, since }]): RunningAgent[] =>
-				name === "" ? [] : [{ session, terminal, name, state: track.state, since, shell }],
+				name === ""
+					? []
+					: [{ session, terminal, name, state: track.state, since, shell, linked: linkedOf(session) }],
 			);
 			if (JSON.stringify(now) !== JSON.stringify(agents.value)) agents.set(now);
 		};
@@ -193,7 +230,7 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			await dropFiles(terminal);
 			await screens.drop(terminal).catch(() => undefined);
 		};
-		const look = async (ctx: Context) => {
+		const look = async (ctx: Ctx<PiRoamPrincipal>) => {
 			// PRG-001: deliver captured replies off disk BEFORE checking Rex, so a Rex outage never strands a finished reply.
 			await reconcilePendingReplies(ctx);
 			if (watched.size === 0) return tell();
@@ -209,6 +246,10 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 				const row = rows.find((each) => each.terminal === terminal);
 				if (row !== undefined && agent.name === "") agent.name = row.name || "Agent";
 			}
+			// Publish the agents as soon as their names and sessions are known, before the screens are read one by one:
+			// right after a restart the sidebar can place them at once; their states follow below.
+			await holdKinds(ctx);
+			tell();
 			// Rex restarted (its start time moved): its terminals' programs started again, agy as the latest conversation
 			// or not at all; each managed agent with a resume line is brought back once its shell shows.
 			const started = await link.started().catch(() => "");
@@ -232,7 +273,9 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 				if (row === undefined) {
 					agent.missing += 1;
 					if (agent.missing >= MISSING_STEADY) {
-						await forget(terminal, ctx).catch((error: unknown) => reportError("agent launcher: a gone terminal was not forgotten", error));
+						await forget(terminal, ctx).catch((error: unknown) =>
+							reportError("agent launcher: a gone terminal was not forgotten", error),
+						);
 					}
 					continue;
 				}
@@ -259,7 +302,9 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 				const before: AgentState = agent.track.state;
 				const said = detect(screen.title, screen.lines);
 				if (agent.track.take(said) === "gone") {
-					await forget(terminal, ctx).catch((error: unknown) => reportError("agent launcher: a gone terminal was not forgotten", error));
+					await forget(terminal, ctx).catch((error: unknown) =>
+						reportError("agent launcher: a gone terminal was not forgotten", error),
+					);
 					continue;
 				}
 				agent.settling = moved || said === "shell" || (said === "idle" && agent.track.state !== "idle");
@@ -272,7 +317,10 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			for (const { terminal, conversation } of (await store.conversations.all.page({}, 500, ctx)).items)
 				conversations.set(terminal, conversation);
 			for (const { terminal, line } of (await store.lines.all.page({}, 500, ctx)).items) lines.set(terminal, line);
-			const subagentRows = new Map<RexTerminal, { name: string; turn: number; deliveredTurn: number; stopped: boolean }>();
+			const subagentRows = new Map<
+				RexTerminal,
+				{ name: string; turn: number; deliveredTurn: number; stopped: boolean }
+			>();
 			for (const row of (await store.subagents.all.page({}, 500, ctx)).items) {
 				subagentRows.set(row.terminal, row);
 				coordinator.register({
@@ -285,7 +333,8 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 					writeTurn: false,
 				});
 			}
-			rexStarted = (await store.facts.all.page({}, 50, ctx)).items.find(({ name }) => name === "rex-started")?.value ?? "";
+			rexStarted =
+				(await store.facts.all.page({}, 50, ctx)).items.find(({ name }) => name === "rex-started")?.value ?? "";
 			await screens.prune().catch(() => undefined);
 			await pruneFiles(new Set(keys.keys())).catch((error: unknown) =>
 				reportError("agent launcher: old bridge keys were not removed", error),
@@ -293,20 +342,15 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			const shells = new Set((await store.shells.all.page({}, 500, ctx)).items.map(({ terminal }) => terminal));
 			for (const { session, terminal } of (await store.launched.all.page({}, 500, ctx)).items)
 				add(session, terminal, shells.has(terminal), subagentRows.get(terminal)?.name ?? "");
-			let looking = false;
-			const timer = setInterval(() => {
-				if (looking) return;
-				looking = true;
-				void look(ctx)
-					.catch((error: unknown) => reportError("agent launcher: the agents' screens could not be read", error))
-					.finally(() => {
-						looking = false;
-					});
-			}, LOOK_MS);
+			const stop = startLooking(
+				() => look(ctx),
+				LOOK_MS,
+				(error: unknown) => reportError("agent launcher: the agents' screens could not be read", error),
+			);
 			try {
 				await untilAborted(ctx);
 			} finally {
-				clearInterval(timer);
+				stop();
 				link.dispose();
 			}
 		});
@@ -319,7 +363,13 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 				return null;
 			},
 			registerSubagent: async ({ terminal, name }, ctx) => {
-				const entry = coordinator.register({ terminal, name, hooksDir: hooksFolderOf(terminal), turn: 1, deliveredTurn: 0 });
+				const entry = coordinator.register({
+					terminal,
+					name,
+					hooksDir: hooksFolderOf(terminal),
+					turn: 1,
+					deliveredTurn: 0,
+				});
 				const agent = watched.get(terminal);
 				if (agent !== undefined) {
 					agent.name = name;
@@ -376,7 +426,17 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 			of: async ({ session }) => ({
 				agents: [...watched].flatMap(([terminal, agent]): RunningAgent[] =>
 					agent.session === session && agent.name !== ""
-						? [{ session: agent.session, terminal, name: agent.name, state: agent.track.state, since: agent.since, shell: agent.shell }]
+						? [
+								{
+									session: agent.session,
+									terminal,
+									name: agent.name,
+									state: agent.track.state,
+									since: agent.since,
+									shell: agent.shell,
+									linked: linkedOf(agent.session),
+								},
+							]
 						: [],
 				),
 			}),
@@ -405,6 +465,18 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 					await store.conversation({ terminal, conversation: id }, ctx);
 				}
 				return { held: true };
+			},
+			move: async ({ terminal, session }, ctx) => {
+				const agent = watched.get(terminal);
+				if (agent === undefined) throw invalid("params", "That agent isn't running any more.");
+				const held = await ctx.get(WorkspaceKindOf, { workspace: session });
+				if (held.kind.value !== SessionWorkspace.name)
+					throw invalid("params", "There is no such session to move the agent to.");
+				kinds.set(session, held);
+				await store.keep({ session, terminal, shell: agent.shell }, ctx);
+				agent.session = session;
+				tell();
+				return null;
 			},
 			seen: async ({ terminal }) => {
 				const agent = watched.get(terminal);

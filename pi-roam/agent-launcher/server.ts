@@ -104,6 +104,7 @@ export default defineFacet((host) => {
 				agents: watch.agents,
 				launched: (args, ctx) => watch.launched(args, ctx),
 				seen: (args, ctx) => watch.seen(args, ctx),
+				move: (args, ctx) => watch.move(args, ctx),
 			};
 		},
 		{ admit: admitOwner },

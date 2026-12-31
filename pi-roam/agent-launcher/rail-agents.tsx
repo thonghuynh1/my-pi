@@ -9,14 +9,16 @@ import {
 	createPortal,
 	DeleteIcon,
 	TerminalIcon,
+	useAction,
 	useHeld,
 	useLinks,
 	useMessages,
 	useTargetNames,
 } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { launchIn, showsSession } from "./asked.ts";
+import { launchIn, showsSession, useSessionInView } from "./asked.ts";
 import { RexTerminals, type RunningAgent, RunningAgents } from "./contract.ts";
+import { hiddenAgents } from "./core/placement.ts";
 import styles from "./launcher.module.css";
 import { messages } from "./messages.ts";
 
@@ -107,11 +109,14 @@ export function RailAgentsHold() {
 	);
 }
 
-/** The sidebar's section: agents at work, asking or done whose session's row isn't in sight. */
+/**
+ * The sidebar's section: agents at work, asking or done whose session's row isn't in sight, and every agent whose session
+ * is gone (unlinked: no row will come for it), which offers to move it to the session in view.
+ */
 export function HiddenAgents() {
 	const { t } = useMessages(messages);
 	const shown = useSyncExternalStore(follow, () => placed);
-	const agents = useRunningAgents().filter((agent) => agent.state !== "idle" && !shown.has(agent.session));
+	const agents = hiddenAgents(useRunningAgents(), shown);
 	const key = [...new Set(agents.map((agent) => agent.session))].join(" ");
 	const sessions = useMemo(() => (key === "" ? [] : (key.split(" ") as SessionId[])), [key]);
 	const names = useTargetNames({ workspaces: sessions }).workspaces;
@@ -121,7 +126,11 @@ export function HiddenAgents() {
 			<h2 className={styles.sectionTitle}>{t("elsewhere")}</h2>
 			<ul className={styles.rows}>
 				{agents.map((agent) => (
-					<AgentRow agent={agent} key={agent.terminal} place={names.get(agent.session)?.name} />
+					<AgentRow
+						agent={agent}
+						key={agent.terminal}
+						place={agent.linked ? names.get(agent.session)?.name : t("unlinked")}
+					/>
 				))}
 			</ul>
 		</section>
@@ -133,10 +142,23 @@ function AgentRow({ agent, place }: { readonly agent: RunningAgent; readonly pla
 	const { t } = useMessages(messages);
 	const links = useLinks();
 	const rex = useHeld(RexTerminals, {}, NO_READ);
+	const running = useHeld(RunningAgents, {}, NO_READ);
+	const runningHeld = running.kind === "ready" ? running.held : undefined;
+	const { overlap } = useAction(runningHeld);
+	const inView = useSessionInView();
 	const [ending, setEnding] = useState(false);
-	const { session, terminal, name, state } = agent;
+	const { session, terminal, name, state, linked } = agent;
 	const said = t(STATES[state]);
+	/** An unlinked agent's new home: the session in view, where it then shows. */
+	const target = linked ? undefined : inView;
+	const moveHere = () => {
+		if (target === undefined || runningHeld === undefined) return;
+		void overlap((ctx) => runningHeld.plain.move({ terminal, session: target }, ctx)).then((reply) => {
+			if (reply.kind === "done") launchIn(target, { kind: "show", terminal, here: true });
+		});
+	};
 	const show = () => {
+		if (!linked) return moveHere();
 		launchIn(session, { kind: "show", terminal });
 		if (!showsSession(session)) links.open({ kind: "workspace", workspace: session });
 	};
@@ -147,9 +169,12 @@ function AgentRow({ agent, place }: { readonly agent: RunningAgent; readonly pla
 					render={
 						<button
 							className={styles.row}
+							data-agent-linked={linked ? undefined : "false"}
 							data-agent-row={name}
 							data-agent-state={state}
+							disabled={!linked && target === undefined}
 							onClick={show}
+							title={linked ? undefined : t(target === undefined ? "unlinkedOpen" : "unlinkedMove")}
 							type="button"
 						/>
 					}
@@ -171,9 +196,20 @@ function AgentRow({ agent, place }: { readonly agent: RunningAgent; readonly pla
 				<ContextMenu.Portal>
 					<ContextMenu.Positioner>
 						<ContextMenu.Popup data-agent-menu={terminal}>
-							<ContextMenu.Item data-agent-action="show" icon={<TerminalIcon />} onClick={show}>
-								{t("show")}
-							</ContextMenu.Item>
+							{linked ? (
+								<ContextMenu.Item data-agent-action="show" icon={<TerminalIcon />} onClick={show}>
+									{t("show")}
+								</ContextMenu.Item>
+							) : (
+								<ContextMenu.Item
+									data-agent-action="move"
+									disabled={target === undefined || runningHeld === undefined}
+									icon={<TerminalIcon />}
+									onClick={moveHere}
+								>
+									{t("moveHere")}
+								</ContextMenu.Item>
+							)}
 							<ContextMenu.Item
 								closeOnClick
 								data-agent-action="end"

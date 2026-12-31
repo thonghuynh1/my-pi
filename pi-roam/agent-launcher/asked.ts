@@ -59,17 +59,29 @@ export function takeLaunch(session: SessionId): Launch | undefined {
 	return launch;
 }
 
-/** The sessions whose area is up. */
+/** The sessions whose area is up, the one that came up last last. */
 const areas = new Map<SessionId, number>();
 
 /** Notes the area of `session`; answers its end. */
 export function areaUp(session: SessionId): () => void {
-	areas.set(session, (areas.get(session) ?? 0) + 1);
+	const count = (areas.get(session) ?? 0) + 1;
+	areas.delete(session);
+	areas.set(session, count);
+	tell();
 	return () => {
 		const left = (areas.get(session) ?? 1) - 1;
-		if (left > 0) return areas.set(session, left);
+		if (left > 0) {
+			areas.set(session, left);
+			return;
+		}
 		areas.delete(session);
+		tell();
 	};
+}
+
+/** The session in view: the one whose area came up last; none while no session shows. */
+export function useSessionInView(): SessionId | undefined {
+	return useSyncExternalStore(follow, () => [...areas.keys()].at(-1));
 }
 
 /** Whether `session` is in sight: what is asked of it is done without opening it. */

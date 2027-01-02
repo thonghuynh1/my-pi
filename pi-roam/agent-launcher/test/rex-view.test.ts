@@ -9,6 +9,7 @@ import {
 	MAX_USER_FONT_SIZE,
 	MIN_USER_FONT_SIZE,
 	restoredScroll,
+	shouldAutoLoadHistory,
 	shouldSnapToBottom,
 	smoothStep,
 	wheelPixels,
@@ -64,4 +65,12 @@ it("snaps xterm to bottom when the DOM scrollbar reaches maxScroll while viewpor
 	assert.equal(shouldSnapToBottom(4320, 4320, -120, 280, 288), false);
 	assert.equal(shouldSnapToBottom(2000, 4320, 120, 280, 288), false);
 	assert.equal(shouldSnapToBottom(4320, 4320, 120, 288, 288), false);
+});
+
+it("auto-loads scrollback history only when wheeling up at the top of a fast partial-init terminal", () => {
+	assert.equal(shouldAutoLoadHistory(false, false, -120, 0), true);
+	assert.equal(shouldAutoLoadHistory(true, false, -120, 0), false);
+	assert.equal(shouldAutoLoadHistory(false, true, -120, 0), false);
+	assert.equal(shouldAutoLoadHistory(false, false, 120, 0), false);
+	assert.equal(shouldAutoLoadHistory(false, false, -120, 5), false);
 });

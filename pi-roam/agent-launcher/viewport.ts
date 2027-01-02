@@ -73,3 +73,13 @@ export function shouldSnapToBottom(
 export function isOwnResize(owner: unknown, me: string | undefined): boolean {
 	return me !== undefined && typeof owner === "string" && owner === me;
 }
+
+/** Whether wheeling up at the top of a fast active-only terminal should automatically fetch scrollback history. */
+export function shouldAutoLoadHistory(
+	hasFullHistory: boolean,
+	loadingHistory: boolean,
+	deltaY: number,
+	viewportY: number,
+): boolean {
+	return !hasFullHistory && !loadingHistory && deltaY < 0 && viewportY <= 0;
+}

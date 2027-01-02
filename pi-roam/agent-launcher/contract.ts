@@ -73,7 +73,7 @@ export type RexRow = Static<typeof RexRow>;
 
 /** The Rex server's terminals, for the Pi's owners: open one, attach a page to one, close one. */
 export const RexTerminals = agentLauncherPlugin.remote("rex", {
-	version: 2,
+	version: 3,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -95,6 +95,8 @@ export const RexTerminals = agentLauncherPlugin.remote("rex", {
 		),
 		/** Where a page attaches to `terminal`: signed in as the calling sign-in, for one use within 60 s. */
 		attach: method(obj({ terminal: RexTerminal }), obj({ url: str() })),
+		/** Multiplexed socket shared by every Rex terminal view on a page; reusable for an hour across reconnects. */
+		mux: method(obj({}), obj({ url: str() })),
 		/** Closes `terminal`, killing its program. */
 		close: method(obj({ terminal: RexTerminal })),
 	},

@@ -32,6 +32,7 @@ import { RexSubagentCoordinator, type SubagentEntry } from "./core/subagent-life
 import { detect } from "./detect.ts";
 import { agentLauncherPlugin } from "./plugin.ts";
 import { isConversationId, Resumes, resumeLine, resumeLineOf } from "./resume.ts";
+import type { RexTerminalHub } from "./rex-hub.ts";
 import type { RexLink } from "./rex-link.ts";
 import { screens } from "./screens.ts";
 import { LaunchedStore } from "./store.ts";
@@ -94,7 +95,7 @@ type Watched = {
 };
 
 /** Serves the watch on `host`, reading screens through `link`, and holds it for the plugin's life. */
-export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): void {
+export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink, hub?: RexTerminalHub): void {
 	host.serve(AgentWatch, (_params, self) => {
 		const store = self.get(LaunchedStore, {});
 		const runtime = self.registry(ServerRuntime);
@@ -267,9 +268,25 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 				rexStarted = started;
 				await store.fact({ name: "rex-started", value: started }, ctx);
 			}
-			for (const [terminal, agent] of snapshot) {
+			// Warm active watched terminals in `hub` (passive read-only streams) so clicking any agent in the sidebar is instant.
+			if (hub !== undefined) {
+				const watchedRows = snapshot
+					.map(([terminal]) => rows.find((each) => each.terminal === terminal))
+					.filter((row): row is NonNullable<typeof row> => row !== undefined);
+				if (watchedRows.length > 0) hub.warm(watchedRows);
+			}
+			// Read screens of non-shell agents in parallel (skip plain shells: they never need screen-based state detection).
+			const screenEntries = await Promise.all(
+				snapshot.map(async ([terminal, agent]) => {
+					if (watched.get(terminal) !== agent) return { terminal, agent, row: undefined, screen: undefined };
+					const row = rows.find((each) => each.terminal === terminal);
+					if (row === undefined || agent.shell) return { terminal, agent, row, screen: undefined };
+					const screen = await link.screen(row).catch(() => undefined);
+					return { terminal, agent, row, screen };
+				}),
+			);
+			for (const { terminal, agent, row, screen } of screenEntries) {
 				if (watched.get(terminal) !== agent) continue;
-				const row = rows.find((each) => each.terminal === terminal);
 				if (row === undefined) {
 					agent.missing += 1;
 					if (agent.missing >= MISSING_STEADY) {
@@ -280,10 +297,8 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 					continue;
 				}
 				agent.missing = 0;
-				const screen = await link.screen(row).catch(() => undefined);
-				if (screen === undefined) continue;
 				agent.name = agent.name || row.name || "Agent";
-				if (agent.shell) continue;
+				if (agent.shell || screen === undefined) continue;
 				if (resumes.has(terminal)) {
 					const step = resumes.saw(terminal, detect(screen.title, screen.lines), Date.now());
 					if (step === "wait") continue;
@@ -351,6 +366,7 @@ export function serveWatch(host: FacetHost<PiRoamPrincipal>, link: RexLink): voi
 				await untilAborted(ctx);
 			} finally {
 				stop();
+				hub?.dispose();
 				link.dispose();
 			}
 		});

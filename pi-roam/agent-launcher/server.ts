@@ -6,7 +6,7 @@ import { allow, constant, defineFacet, deny, reportError, type SessionId, untilA
 import { admitOwner, hashToken, newToken, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { AGENTS, freeName } from "./agents.ts";
-import { attachPath, serveAttach } from "./attach.ts";
+import { attachPath, MUX_PATH, serveAttach } from "./attach.ts";
 import { bridgeUrl, connected, serveBridge } from "./bridge.ts";
 import { dropFiles, SHIM, writeAgyHooks, writeConfig, writeHooks, writeKey } from "./bridge-files.ts";
 import { Installed, type RexRow, type RexTerminal, RexTerminals, RunningAgents, SessionAgents } from "./contract.ts";
@@ -14,7 +14,8 @@ import { buildAgyRexCommand } from "./core/agy-args.ts";
 import { detect } from "./detect.ts";
 import { serveFont } from "./font.ts";
 import { endingsOf, installed } from "./installed.ts";
-import { RexLink } from "./rex-link.ts";
+import { RexTerminalHub } from "./rex-hub.ts";
+import { AGENTS_SESSION, RexLink } from "./rex-link.ts";
 import { screens } from "./screens.ts";
 import { serveStore } from "./store.ts";
 import { fromMain, subagentTask } from "./talk.ts";
@@ -31,9 +32,10 @@ const AGY_POLL_MS = 350;
 
 export default defineFacet((host) => {
 	const link = new RexLink();
+	const hub = new RexTerminalHub({ reportError });
 	serveStore(host);
-	serveWatch(host, link);
-	serveAttach(host, link);
+	serveWatch(host, link, hub);
+	serveAttach(host, link, hub);
 	serveFont(host);
 	serveBridge(host);
 
@@ -122,6 +124,9 @@ export default defineFacet((host) => {
 					const now = (await link.list()) as RexRow[];
 					if (JSON.stringify(now) !== JSON.stringify(rows.value)) rows.set(now);
 					if (problem.value !== "") problem.set("");
+					// Gently pre-warm passive read-only streams for active agent terminals so first switch is instant.
+					const agentRows = now.filter((row) => row.place === AGENTS_SESSION);
+					if (agentRows.length > 0) hub.warm(agentRows);
 				} catch (error) {
 					const said = String((error as Error)?.message ?? error);
 					if (problem.value !== said) problem.set(said);
@@ -150,6 +155,12 @@ export default defineFacet((host) => {
 					if (signedIn?.kind !== "person" || signedIn.signIn === undefined)
 						throw new Error("agent launcher: attaching needs a person's sign-in");
 					return signIns.urlToken({ signIn: signedIn.signIn, path: attachPath(terminal) }, ctx);
+				},
+				mux: async (_args, ctx) => {
+					const signedIn = ctx.principal;
+					if (signedIn?.kind !== "person" || signedIn.signIn === undefined)
+						throw new Error("agent launcher: attaching needs a person's sign-in");
+					return signIns.urlToken({ signIn: signedIn.signIn, path: MUX_PATH, lasts: "hour" }, ctx);
 				},
 				close: async ({ terminal }) => {
 					await link.close(terminal);

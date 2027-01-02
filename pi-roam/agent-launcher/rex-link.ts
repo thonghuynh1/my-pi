@@ -1,8 +1,8 @@
-// The server's one link to Rex for the plugin's life: the terminals Rex has (each session's, read whole), opening an
-// agent's terminal in Rex's "Pi agents" session, closing one, and reading a screen. It connects when first asked and
-// again after the connection is lost; `dispose` ends it.
+// The server's one link to Rex for the plugin's life: the terminals Rex has (each session's, read in parallel and cached
+// with event-driven invalidation), opening an agent's terminal in Rex's "Pi agents" session, closing one, and reading a
+// screen. It connects when first asked and again after the connection is lost; `dispose` ends it.
 
-import { RexControl } from "./rex.ts";
+import { RexControl, type RexEvent } from "./rex.ts";
 
 /** The Rex session the launcher opens its terminals in, found by this label. */
 export const AGENTS_SESSION = "Pi agents";
@@ -11,6 +11,8 @@ const TERMINAL_CREATOR = "com.superlogical.terminal";
 /** How long a new shell is quiet before the agent's command is typed, and the longest wait for it. */
 const QUIET_MS = 700;
 const READY_MS = 12_000;
+/** How long cached directory rows are trusted for fast `find()` lookups without re-querying Rex. */
+const CACHE_TTL_MS = 15_000;
 
 /** A terminal on the Rex server. */
 export type RexRow = {
@@ -38,14 +40,32 @@ type BlockList = {
 		| null;
 };
 
+const DIRECTORY_EVENTS = new Set([
+	"session_created",
+	"session_destroyed",
+	"session_label_changed",
+	"session_moved",
+	"session_view_changed",
+	"block_created",
+	"block_closed",
+]);
+
 export class RexLink {
 	#control: Promise<RexControl> | undefined;
+	#rows = new Map<string, RexRow>();
+	#rowsAt = 0;
+	#dirty = true;
+	#listing: Promise<readonly RexRow[]> | undefined;
 
 	/** The control connection, opened anew when the last one closed. */
 	async control(): Promise<RexControl> {
 		const current = this.#control === undefined ? undefined : await this.#control.catch(() => undefined);
 		if (current !== undefined && !current.closed) return current;
 		const opening = RexControl.open("pi-agent-launcher").then(async (control) => {
+			control.onEvent((evt) => this.#onEvent(evt));
+			control.onClose(() => {
+				this.#dirty = true;
+			});
 			await control.call("session.attach_all", { event_scope: "session" });
 			return control;
 		});
@@ -56,22 +76,59 @@ export class RexLink {
 		return opening;
 	}
 
-	/** Every terminal placed in a layout, in the sessions' order. */
+	#onEvent(evt: RexEvent): void {
+		if (evt.event === "block_closed" && typeof evt.payload.block_id === "string") {
+			this.#rows.delete(evt.payload.block_id);
+			return;
+		}
+		if (DIRECTORY_EVENTS.has(evt.event)) {
+			this.#dirty = true;
+		}
+	}
+
+	/** Synchronous cache lookup for `terminal`, when already known and not invalidated. */
+	cached(terminal: string): RexRow | undefined {
+		if (this.#dirty || Date.now() - this.#rowsAt > CACHE_TTL_MS) return undefined;
+		return this.#rows.get(terminal);
+	}
+
+	/** Every terminal placed in a layout, in the sessions' order. Coalesces concurrent calls and queries sessions in parallel. */
 	async list(): Promise<readonly RexRow[]> {
+		if (this.#listing !== undefined) return this.#listing;
+		const run = this.#fetchList().finally(() => {
+			if (this.#listing === run) this.#listing = undefined;
+		});
+		this.#listing = run;
+		return run;
+	}
+
+	async #fetchList(): Promise<readonly RexRow[]> {
 		const control = await this.control();
 		const { sessions } = await control.call<SessionList>("session.list");
-		const rows: RexRow[] = [];
-		for (const { session_id: session, label: place } of sessions ?? []) {
-			const { blocks } = await control.call<BlockList>("session.list_blocks", { session_id: session });
-			for (const block of blocks ?? [])
-				if (block.creator_name === TERMINAL_CREATOR && block.placement === "placed")
-					rows.push({ terminal: block.block_id, session, place, name: block.label ?? "" });
-		}
+		const sessionList = sessions ?? [];
+		const perSession = await Promise.all(
+			sessionList.map(async ({ session_id: session, label: place }) => {
+				const { blocks } = await control.call<BlockList>("session.list_blocks", { session_id: session });
+				const found: RexRow[] = [];
+				for (const block of blocks ?? []) {
+					if (block.creator_name === TERMINAL_CREATOR && block.placement === "placed") {
+						found.push({ terminal: block.block_id, session, place, name: block.label ?? "" });
+					}
+				}
+				return found;
+			}),
+		);
+		const rows = perSession.flat();
+		this.#rows = new Map(rows.map((row) => [row.terminal, row]));
+		this.#rowsAt = Date.now();
+		this.#dirty = false;
 		return rows;
 	}
 
-	/** The row of `terminal`, or none where Rex has no such terminal now. */
+	/** The row of `terminal`, or none where Rex has no such terminal now. Uses the warm directory cache when valid. */
 	async find(terminal: string): Promise<RexRow | undefined> {
+		const hit = this.cached(terminal);
+		if (hit !== undefined) return hit;
 		return (await this.list()).find((row) => row.terminal === terminal);
 	}
 
@@ -109,6 +166,10 @@ export class RexLink {
 			terminal = made.block_ids?.[0];
 		}
 		if (typeof terminal !== "string") throw new Error("agent launcher: Rex opened no terminal");
+		// Seed the cache immediately so opening the new tab attaches with 0ms lookup latency.
+		this.#rows.set(terminal, { terminal, session, place: AGENTS_SESSION, name });
+		this.#rowsAt = Date.now();
+		this.#dirty = false;
 		const line = await command(terminal);
 		if (line !== "") void this.#typeWhenQuiet(session, terminal, line).catch(onTypeFailed);
 		return terminal;
@@ -135,6 +196,7 @@ export class RexLink {
 	async close(terminal: string): Promise<void> {
 		const row = await this.find(terminal);
 		if (row === undefined) return;
+		this.#rows.delete(terminal);
 		await (await this.control()).call("block.close", { session_id: row.session, block_id: terminal });
 	}
 
@@ -173,5 +235,6 @@ export class RexLink {
 	dispose(): void {
 		void this.#control?.then((control) => control.close()).catch(() => undefined);
 		this.#control = undefined;
+		this.#dirty = true;
 	}
 }

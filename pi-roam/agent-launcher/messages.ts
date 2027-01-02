@@ -49,6 +49,8 @@ export const messages = agentLauncherPlugin.messages({
 		copied: "Copied",
 		paste: "Paste",
 		interrupt: "Ctrl+C",
+		history: "History",
+		loadingHistory: "Loading…",
 		jumpBottom: "Bottom",
 		smallerFont: "Decrease font size",
 		largerFont: "Increase font size",

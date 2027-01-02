@@ -1,6 +1,6 @@
 // The way to the Rex server on Pi's computer: each WebSocket rides on `rex __internal dial-stdio`, which connects
 // standard input and output to the server as the account Pi runs as (a plain connection to its named pipe is turned
-// away). The control connection speaks `rex.control.v1`: a hello, then requests answered by id.
+// away). The control connection speaks `rex.control.v1`: a hello, then requests answered by id and server push events.
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -9,7 +9,7 @@ import { Duplex } from "node:stream";
 import { WebSocket } from "@earendil-works/pi-roam/v1/server";
 
 /** The newest control API this plugin was written for. */
-const API_REVISION = 65;
+const API_REVISION = 69;
 /** How long a request may take before it fails. */
 const CALL_MS = 15_000;
 
@@ -56,6 +56,13 @@ export class RexError extends Error {
 	}
 }
 
+/** A push event sent by the Rex server on the control connection. */
+export type RexEvent = {
+	readonly event: string;
+	readonly sessionId?: string;
+	readonly payload: Readonly<Record<string, unknown>>;
+};
+
 /** What the server said of a failed request, before the method is named. */
 type Refusal = { readonly code: string; readonly message: string };
 
@@ -65,17 +72,49 @@ type Pending = { readonly resolve: (value: unknown) => void; readonly reject: (r
 export class RexControl {
 	readonly #socket: WebSocket;
 	readonly #pending = new Map<string, Pending>();
+	readonly #eventListeners = new Set<(event: RexEvent) => void>();
+	readonly #closeListeners = new Set<() => void>();
+	/** The server-assigned client ID from the welcome handshake (`client:<uuid>`). */
+	readonly clientId: string | undefined;
 	#next = 0;
 	#closed = false;
 
-	private constructor(socket: WebSocket) {
+	private constructor(socket: WebSocket, clientId: string | undefined) {
 		this.#socket = socket;
+		this.clientId = clientId;
 		socket.on("message", (data: unknown, binary: boolean) => {
 			if (binary) return;
-			let message: { type?: unknown; id?: unknown; payload?: unknown; result?: unknown; error?: unknown };
+			let message: {
+				type?: unknown;
+				id?: unknown;
+				event?: unknown;
+				session_id?: unknown;
+				payload?: unknown;
+				result?: unknown;
+				error?: unknown;
+			};
 			try {
 				message = JSON.parse(String(data));
 			} catch {
+				return;
+			}
+			if (message.type === "event" && typeof message.event === "string") {
+				const payload =
+					typeof message.payload === "object" && message.payload !== null
+						? (message.payload as Readonly<Record<string, unknown>>)
+						: {};
+				const evt: RexEvent = {
+					event: message.event,
+					...(typeof message.session_id === "string" ? { sessionId: message.session_id } : {}),
+					payload,
+				};
+				for (const listener of this.#eventListeners) {
+					try {
+						listener(evt);
+					} catch {
+						// Isolate listener errors from the control dispatch loop.
+					}
+				}
 				return;
 			}
 			if (message.type !== "response" || typeof message.id !== "string") return;
@@ -101,28 +140,52 @@ export class RexControl {
 			);
 			socket.once("close", () => reject(new Error("agent launcher: Rex can't be reached")));
 		});
-		const welcome = new Promise<void>((resolve, reject) => {
+		const welcome = new Promise<string | undefined>((resolve, reject) => {
 			const timer = setTimeout(() => reject(new Error("agent launcher: Rex sent no welcome")), CALL_MS);
 			socket.once("message", (data: unknown) => {
 				clearTimeout(timer);
-				const message = JSON.parse(String(data)) as { type?: unknown };
-				if (message.type === "welcome") resolve();
-				else reject(new Error("agent launcher: Rex sent no welcome"));
+				const message = JSON.parse(String(data)) as { type?: unknown; client?: { id?: unknown } };
+				if (message.type === "welcome") {
+					resolve(typeof message.client?.id === "string" ? message.client.id : undefined);
+				} else {
+					reject(new Error("agent launcher: Rex sent no welcome"));
+				}
 			});
 		});
 		socket.send(
 			JSON.stringify({
 				type: "hello",
 				api_revision: API_REVISION,
+				api_min_revision: 0,
 				client: { kind: "other", name, version: "0.2.0" },
 			}),
 		);
-		await welcome;
-		return new RexControl(socket);
+		const clientId = await welcome;
+		return new RexControl(socket, clientId);
 	}
 
 	get closed(): boolean {
 		return this.#closed;
+	}
+
+	/** Subscribes to server push events on this control connection. Returns an unsubscribe function. */
+	onEvent(listener: (event: RexEvent) => void): () => void {
+		this.#eventListeners.add(listener);
+		return () => {
+			this.#eventListeners.delete(listener);
+		};
+	}
+
+	/** Subscribes to connection closure. Fires immediately if already closed. */
+	onClose(listener: () => void): () => void {
+		if (this.#closed) {
+			listener();
+			return () => undefined;
+		}
+		this.#closeListeners.add(listener);
+		return () => {
+			this.#closeListeners.delete(listener);
+		};
 	}
 
 	/** Calls `method`; its result, or a `RexError`. */
@@ -159,5 +222,14 @@ export class RexControl {
 		for (const pending of this.#pending.values())
 			pending.reject({ code: "closed", message: "the connection closed" });
 		this.#pending.clear();
+		for (const listener of this.#closeListeners) {
+			try {
+				listener();
+			} catch {
+				// Ignore listener failure on teardown.
+			}
+		}
+		this.#closeListeners.clear();
+		this.#eventListeners.clear();
 	}
 }

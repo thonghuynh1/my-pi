@@ -1,6 +1,16 @@
-// A Rex terminal on the page: xterm.js fed by the attach socket (`attach.ts`), sized to its box. The size goes to Rex,
-// which applies it where no Rex app owns the terminal; the size Rex says back is the one drawn. A dropped socket attaches
-// again; a terminal Rex closed, or a caller who isn't an owner, ends it.
+// A Rex terminal on the page: xterm.js fed by the shared multiplexed socket (`rex-mux-client.ts` -> `attach.ts` ->
+// `rex-hub.ts`), sized to its box.
+//
+// Fast-path optimizations:
+// - Single persistent multiplexed WebSocket per page (0 RPCs & 0 WS handshakes per terminal switch; cached 1h token).
+// - Global once-per-page font readiness (0ms font wait after the first terminal opens).
+// - Initial `{ cols, rows }` sent in the `sub` frame so Rex claims & resizes BEFORE formatting `init` (eliminates
+//   48-col mobile-to-desktop double render).
+// - Zero-churn in-session tab switches: keeps `host` mounted in its hidden pane container so switching tabs in the same
+//   session avoids DOM detach, WebGL texture atlas rebuilds, and redundant `size` RPCs.
+// - Auto-reclaims from mobile Rex on `window.focus` / `visibilitychange` when `theirs` was set while away.
+// - Active-screen-first `init` (~15ms) with automatic on-demand scrollback hydration when wheeling up at the top or
+//   clicking History in the toolbar.
 
 import { useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { FileLinkingContext } from "@earendil-works/pi-roam/v1/web/files";
@@ -15,7 +25,8 @@ import { SYMBOLS_FAMILY, SYMBOLS_FONT_PATH } from "./font-path.ts";
 import styles from "./launcher.module.css";
 import { findLinksInLine, labelForTarget, parseLinkTarget } from "./links.ts";
 import { messages } from "./messages.ts";
-import { socketUrl } from "./socket-url.ts";
+import type { MuxServerMessage } from "./mux-protocol.ts";
+import { type MuxSubscription, type MuxUrlFetcher, rexMuxClient } from "./rex-mux-client.ts";
 import { DEFAULT_THEME, resolveTheme } from "./theme.ts";
 import {
 	clampFontSize,
@@ -25,6 +36,7 @@ import {
 	MAX_USER_FONT_SIZE,
 	MIN_USER_FONT_SIZE,
 	restoredScroll,
+	shouldAutoLoadHistory,
 	shouldSnapToBottom,
 	smoothStep,
 	wheelPixels,
@@ -32,9 +44,6 @@ import {
 import { XTERM_CSS } from "./xterm-style.ts";
 
 const NO_READ = [] as const;
-const RETRY_MS = 1500;
-const CLOSE_GONE = 4000;
-const CLOSE_FORBIDDEN = 4003;
 
 let styled = false;
 
@@ -53,6 +62,21 @@ function addStyle(): void {
 		`${XTERM_CSS} .xterm .xterm-width-cache-measure-container { position: absolute; top: 0; left: -9999em; visibility: hidden; pointer-events: none; } .xterm .xterm-viewport { scrollbar-width: thin; scrollbar-color: rgba(148, 163, 184, 0.28) transparent; } .xterm .xterm-viewport::-webkit-scrollbar { width: 8px; } .xterm .xterm-viewport::-webkit-scrollbar-track { background: transparent; } .xterm .xterm-viewport::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.26); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; } .xterm .xterm-viewport::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.45); border: 2px solid transparent; background-clip: padding-box; } @font-face { font-family: "${SYMBOLS_FAMILY}"; src: url("${SYMBOLS_FONT_PATH}") format("woff2"); font-display: block; unicode-range: U+23FB-23FE, U+2665, U+26A1, U+2B58, U+E000-F8FF, U+F0000-FFFFD; }`,
 	);
 	document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+}
+
+/** Global once-per-page font gate so subsequent terminals never wait for `document.fonts.ready` again. */
+let fontsLoadedGlobal = false;
+let fontsPromiseGlobal: Promise<void> | undefined;
+
+function ensureFontsLoaded(): Promise<void> | undefined {
+	if (fontsLoadedGlobal) return undefined;
+	if (fontsPromiseGlobal === undefined) {
+		const icons = document.fonts.load(`13px "${SYMBOLS_FAMILY}"`, "").catch(() => []);
+		fontsPromiseGlobal = Promise.all([icons, document.fonts.ready]).then(() => {
+			fontsLoadedGlobal = true;
+		});
+	}
+	return fontsPromiseGlobal;
 }
 
 const MIN_SCALED_FONT_SIZE = 7;
@@ -87,9 +111,18 @@ type UiState = {
 	readonly hasSelection: boolean;
 	readonly copied: boolean;
 	readonly linkHint: string;
+	readonly hasFullHistory: boolean;
+	readonly loadingHistory: boolean;
 };
 
-const INITIAL_UI: UiState = { scrolledUp: false, hasSelection: false, copied: false, linkHint: "" };
+const INITIAL_UI: UiState = {
+	scrolledUp: false,
+	hasSelection: false,
+	copied: false,
+	linkHint: "",
+	hasFullHistory: true,
+	loadingHistory: false,
+};
 
 /** Monospace first, then fonts that hold the icons programs print (Nerd Font symbols, then Windows' own). */
 const FONTS = `"Cascadia Mono", "JetBrains Mono", Consolas, "${SYMBOLS_FAMILY}", "Symbols Nerd Font Mono", "Segoe UI Symbol", "Segoe UI Emoji", ui-monospace, monospace`;
@@ -131,11 +164,11 @@ function answerNothing(term: Terminal): void {
 }
 
 /**
- * How long a hidden view (another project or session shown) keeps its terminal connected, and how many do: showing it
- * again is then instant, where a new view waits for Rex's helper process and the whole screen.
+ * How long a hidden view keeps its xterm + WebGL context alive in browser memory, and how many do.
+ * Kept safely below Chromium's 16-context WebGL limit while server-side `RexTerminalHub` keeps 16 channels warm.
  */
 const KEEP_MS = 10 * 60_000;
-const KEEP_MAX = 6;
+const KEEP_MAX = 8;
 
 /** A terminal's view, kept while hidden. */
 type Kept = {
@@ -145,16 +178,16 @@ type Kept = {
 	reportUi: (ui: UiState) => void;
 	ui: UiState;
 	reportFontSize: (size: number) => void;
-	/** The showing view's way to ask for the socket. */
-	attach: () => Promise<{ kind: string; value?: { url: string }; error?: unknown }>;
 	/** Opens a Ctrl+clicked URL or file path from the terminal. */
 	openLink: (raw: string, clientX: number, clientY: number) => void;
 	hidden: boolean;
 	show(box: HTMLDivElement): void;
 	hide(): void;
+	detachIfIn(box: HTMLDivElement | null): void;
 	dispose(): void;
 	setFontSize(size: number): void;
 	jumpToBottom(): void;
+	loadHistory(scrollUpAfter?: boolean): void;
 	copySelection(): boolean;
 	pasteClipboard(): void;
 	interrupt(): void;
@@ -173,11 +206,13 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 	const [status, setStatus] = useState<Status>(() => kept.get(terminal)?.status ?? { kind: "connecting" });
 	const [ui, setUi] = useState<UiState>(() => kept.get(terminal)?.ui ?? INITIAL_UI);
 	const [fontSize, setFontSizeState] = useState<number>(readFontSize);
-	const attach = useEffectEvent(() =>
+
+	const fetchMuxUrl = useEffectEvent<MuxUrlFetcher>(() =>
 		held === undefined
 			? Promise.resolve({ kind: "failed" as const, error: t("noTerminals") })
-			: overlap((ctx) => held.plain.attach({ terminal }, ctx)),
+			: overlap((ctx) => held.plain.mux({}, ctx)),
 	);
+
 	const openLink = useEffectEvent((raw: string, clientX: number, clientY: number) => {
 		const target = parseLinkTarget(raw);
 		if (target === undefined) return;
@@ -202,16 +237,25 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		fileLinking.open(target.path, target.line, anchor);
 		setTimeout(() => anchor.remove(), 15_000);
 	});
+
 	const ready = held !== undefined;
+
+	// Detach `host` ONLY when this React component actually unmounts (session switch), never on in-session tab switch.
+	useEffect(() => {
+		return () => {
+			kept.get(terminal)?.detachIfIn(box.current);
+		};
+	}, [terminal]);
+
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new terminal or pane visibility change updates the view; texts are read as they show.
 	useEffect(() => {
 		const element = box.current;
 		if (!ready || !shown || element === null) return;
+		rexMuxClient.setFetcher(fetchMuxUrl);
 		const latestSize = readFontSize();
 		setFontSizeState(latestSize);
 		const known = kept.get(terminal);
 		if (known !== undefined) {
-			known.attach = attach as Kept["attach"];
 			known.openLink = openLink;
 			known.report = setStatus;
 			known.reportUi = setUi;
@@ -221,7 +265,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			return () => known.hide();
 		}
 		addStyle();
-		// The terminal lives in a host of its own, moved between the views that show it (see Kept).
+		// The terminal lives in a host of its own, kept attached on in-session tab switches and reparented on session switches.
 		const host = document.createElement("div");
 		host.className = styles.rexHost ?? "";
 		element.append(host);
@@ -232,14 +276,15 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			reportUi: setUi,
 			ui: INITIAL_UI,
 			reportFontSize: setFontSizeState,
-			attach: attach as Kept["attach"],
 			openLink,
 			hidden: false,
 			show,
 			hide,
+			detachIfIn,
 			dispose,
 			setFontSize,
 			jumpToBottom,
+			loadHistory,
 			copySelection,
 			pasteClipboard,
 			interrupt,
@@ -247,9 +292,9 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		kept.set(terminal, view);
 		setStatus(view.status);
 		setUi(view.ui);
-		const say = (status: Status) => {
-			view.status = status;
-			view.report(status);
+		const say = (next: Status) => {
+			view.status = next;
+			view.report(next);
 		};
 		const updateUi = (patch: Partial<UiState>) => {
 			const next: UiState = { ...view.ui, ...patch };
@@ -257,7 +302,9 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				next.scrolledUp === view.ui.scrolledUp &&
 				next.hasSelection === view.ui.hasSelection &&
 				next.copied === view.ui.copied &&
-				next.linkHint === view.ui.linkHint
+				next.linkHint === view.ui.linkHint &&
+				next.hasFullHistory === view.ui.hasFullHistory &&
+				next.loadingHistory === view.ui.loadingHistory
 			)
 				return;
 			view.ui = next;
@@ -277,16 +324,11 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			hoveredRaw = undefined;
 			updateUi({ linkHint: "" });
 		};
-		// Record the link xterm resolved on mouseup (important for OSC 8 hyperlinks whose URI differs from visible text);
-		// actual navigation happens in the native `click` handler immediately after so Edge/PWA never blocks popups and
-		// live redraws between mousedown/mouseup cannot drop the click.
 		const activateLink = (event: MouseEvent, raw: string) => {
 			if (!event.ctrlKey && !event.metaKey) return;
 			event.preventDefault();
 			activatedOnUp = { raw, at: Date.now() };
 		};
-		// A terminal's own colors, never the page's: Rex sends them only where they aren't its built-in ones, and a light
-		// page's text would be dark on the terminal's dark ground.
 		const term = new Terminal({
 			cursorBlink: true,
 			cursorStyle: "bar",
@@ -309,7 +351,6 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			const buffer = term.buffer.active;
 			const rowIndex = bufferLineNumber - 1;
 			if (rowIndex < 0 || rowIndex >= buffer.length) return undefined;
-			// Bound wrapped-line scan so huge minified/base64 dumps never stall mousemove.
 			const minRow = Math.max(0, rowIndex - 6);
 			const maxRow = Math.min(buffer.length - 1, rowIndex + 6);
 			let first = rowIndex;
@@ -336,7 +377,10 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				return undefined;
 			};
 			const resolved: {
-				readonly range: { readonly start: { readonly x: number; readonly y: number }; readonly end: { readonly x: number; readonly y: number } };
+				readonly range: {
+					readonly start: { readonly x: number; readonly y: number };
+					readonly end: { readonly x: number; readonly y: number };
+				};
 				readonly text: string;
 			}[] = [];
 			for (const match of matches) {
@@ -389,8 +433,13 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		};
 		syncSurface(element);
 		answerNothing(term);
-		// Copy and paste as Windows Terminal does (clipboard.ts).
+
 		let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+		let subscription: MuxSubscription | undefined;
+		let stopped = false;
+		let lastSent: { readonly cols: number; readonly rows: number } | undefined;
+		let pendingScrollUpAfterHistory = false;
+
 		function copySelection(): boolean {
 			const text = term.getSelection();
 			if (text === "") return false;
@@ -417,9 +466,16 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				});
 		}
 		function interrupt(): void {
-			if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: "in", d: "\x03" }));
+			subscription?.sendInput("\x03");
 			term.focus();
 		}
+		function loadHistory(scrollUpAfter = false): void {
+			if (stopped || view.ui.hasFullHistory || view.ui.loadingHistory) return;
+			pendingScrollUpAfterHistory = scrollUpAfter;
+			updateUi({ loadingHistory: true });
+			subscription?.requestHistory();
+		}
+
 		const selectionChanged = term.onSelectionChange(() => {
 			if (!stopped) updateUi({ hasSelection: term.hasSelection() });
 		});
@@ -430,7 +486,6 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				copySelection();
 				return false;
 			}
-			// The page's paste event reaches xterm's text field, which types it (bracketed, as the agent asked).
 			return action !== "paste";
 		});
 		const rightClick = (event: MouseEvent) => {
@@ -442,18 +497,11 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			pasteClipboard();
 		};
 		host.addEventListener("contextmenu", rightClick);
+
 		const fit = new FitAddon();
 		term.loadAddon(fit);
 		term.open(host);
-		let socket: WebSocket | undefined;
-		let connecting = false;
-		let stopped = false;
-		let retry: ReturnType<typeof setTimeout> | undefined;
-		let lastSent: { readonly cols: number; readonly rows: number } | undefined;
-		// Drawn on a canvas: xterm's DOM renderer styles its cells and colors with `<style>` elements, which Pi's page
-		// drops (its CSP), leaving the text in the page's color. Keep one WebGL addon for the terminal's life (never
-		// churn contexts inside hide/show or ResizeObserver, which hits Chromium's 16-context cap and freezes the tab);
-		// clear its texture atlas on show/font-change instead so glyphs stay sharp across session switches.
+
 		let webgl: WebglAddon | undefined;
 		let webglLost = 0;
 		const attachWebgl = () => {
@@ -477,13 +525,31 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			term.refresh(0, term.rows - 1);
 		};
 		attachWebgl();
-		const sendSize = () => {
-			if (socket?.readyState !== WebSocket.OPEN) return;
-			if (lastSent !== undefined && lastSent.cols === term.cols && lastSent.rows === term.rows) return;
-			lastSent = { cols: term.cols, rows: term.rows };
-			socket.send(JSON.stringify({ t: "size", cols: term.cols, rows: term.rows }));
+
+		/** Measures the terminal box in cells without mutating xterm options (avoids corrupting the WebGL glyph atlas). */
+		const measureSize = (): { readonly cols: number; readonly rows: number } | undefined => {
+			if (view.hidden || !isLaidOut(host)) return undefined;
+			if (term.options.fontSize !== baseFontSize) return undefined;
+			let proposed: { cols: number; rows: number } | undefined;
+			try {
+				proposed = fit.proposeDimensions();
+			} catch {
+				proposed = undefined;
+			}
+			if (proposed !== undefined && proposed.cols >= 2 && proposed.rows >= 2) {
+				return { cols: proposed.cols, rows: proposed.rows };
+			}
+			return undefined;
 		};
-		/** The size Rex last said, when it isn't the one asked (a Rex app owns the terminal). */
+
+		const sendSize = (forceClaim = false) => {
+			if (subscription === undefined) return;
+			if (!forceClaim && lastSent !== undefined && lastSent.cols === term.cols && lastSent.rows === term.rows) return;
+			lastSent = { cols: term.cols, rows: term.rows };
+			subscription.sendSize(term.cols, term.rows, true);
+		};
+
+		/** The size Rex last said, when it isn't the one asked (e.g. Mobile Rex app owns the terminal). */
 		let theirs: { readonly cols: number; readonly rows: number } | undefined;
 		let linesAboveBottom = 0;
 		let needsRestore = false;
@@ -493,6 +559,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		let wheelCurrent = 0;
 		let wheelLastTime = 0;
 		let wheelDown = false;
+
 		const stopWheel = () => {
 			if (wheelFrame !== undefined) {
 				cancelAnimationFrame(wheelFrame);
@@ -521,13 +588,14 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			captureScroll();
 		};
 		const scrolled = term.onScroll(captureScroll);
+
 		const reclaimOnPointer = (event: PointerEvent) => {
 			stopWheel();
 			if (event.ctrlKey || event.metaKey) return;
-			// Clicking back into Pi Roam after using the Rex app reclaims ownership and size without needing a keystroke.
+			// Clicking back into Pi Roam after using Mobile Rex reclaims ownership and desktop size at once.
 			if (theirs !== undefined && !view.hidden) {
 				lastSent = undefined;
-				refit();
+				refit(true);
 			}
 		};
 		const onMouseDownCapture = (event: MouseEvent) => {
@@ -552,8 +620,14 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		};
 		const restoreOnReturn = () => {
 			if (stopped || view.hidden || document.visibilityState !== "visible") return;
+			rexMuxClient.wakeNow();
 			if (webgl === undefined) attachWebgl();
 			refreshAtlas();
+			// Returning from Mobile Rex to look at Pi Roam: auto-reclaim desktop width immediately when Pi Roam has focus!
+			if (theirs !== undefined && document.hasFocus() && isLaidOut(host)) {
+				lastSent = undefined;
+				refit(true);
+			}
 		};
 		viewport?.addEventListener("scroll", onViewportScroll, { passive: true });
 		host.addEventListener("pointerdown", reclaimOnPointer, { passive: true });
@@ -561,6 +635,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		host.addEventListener("click", onClickCapture, true);
 		window.addEventListener("focus", restoreOnReturn);
 		document.addEventListener("visibilitychange", restoreOnReturn);
+
 		term.attachCustomWheelEventHandler((event) => {
 			if (event.ctrlKey) {
 				event.preventDefault();
@@ -573,8 +648,12 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				return false;
 			}
 			if (event.shiftKey || event.deltaY === 0 || viewport === null) return true;
-			const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
 			const active = term.buffer.active;
+			// Automatic on-demand scrollback hydration when wheeling up at the top of a fast active-only load.
+			if (shouldAutoLoadHistory(view.ui.hasFullHistory, view.ui.loadingHistory, event.deltaY, active.viewportY)) {
+				loadHistory(true);
+			}
+			const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
 			if (shouldSnapToBottom(viewport.scrollTop, maxScroll, event.deltaY, active.viewportY, active.baseY)) {
 				event.preventDefault();
 				snapToBottom();
@@ -582,7 +661,6 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			}
 			const rowHeight = viewport.clientHeight / Math.max(1, term.rows);
 			const deltaPx = wheelPixels(event.deltaY, event.deltaMode, rowHeight, term.rows);
-			// If xterm's scroll-area height lags behind baseY, scroll buffer lines directly so wheel never dead-ends.
 			if (maxScroll <= 0) {
 				if (active.baseY <= 0) return true;
 				event.preventDefault();
@@ -624,6 +702,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			}
 			return false;
 		});
+
 		const applyScroll = () => {
 			if (stopped || view.hidden || !isLaidOut(host)) return false;
 			stopWheel();
@@ -660,6 +739,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				if (applyScroll()) needsRestore = false;
 			});
 		};
+
 		/** Draws Rex's size inside the box: the font as large as fits, at most the user's chosen size. */
 		const fitTheirs = () => {
 			if (theirs === undefined || view.hidden || !isLaidOut(host)) return;
@@ -667,7 +747,6 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			term.options.fontSize = baseFontSize;
 			const room = fit.proposeDimensions();
 			if (room !== undefined && room.cols > 0 && room.rows > 0) {
-				// One column spare: a scaled cell rounds up, and the last one would be cut.
 				const scale = Math.min(1, (room.cols - 1) / theirs.cols, room.rows / theirs.rows);
 				term.options.fontSize = Math.max(MIN_SCALED_FONT_SIZE, Math.floor(baseFontSize * scale * 10) / 10);
 			}
@@ -675,9 +754,8 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			if (term.cols !== theirs.cols || term.rows !== theirs.rows) term.resize(theirs.cols, theirs.rows);
 			if (linesAboveBottom === 0) term.scrollToBottom();
 		};
-		const refit = () => {
+		const refit = (forceClaim = false) => {
 			if (view.hidden || !isLaidOut(host)) return;
-			// Asked anew at the usual font: Rex answers with the size that applies.
 			theirs = undefined;
 			const sizeChanged = term.options.fontSize !== baseFontSize;
 			term.options.fontSize = baseFontSize;
@@ -687,7 +765,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			} catch {
 				// Not laid out yet: the next resize fits it.
 			}
-			sendSize();
+			sendSize(forceClaim);
 			if (needsRestore) scheduleRestore();
 			else if (linesAboveBottom === 0) term.scrollToBottom();
 		};
@@ -698,145 +776,182 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			webgl?.clearTextureAtlas();
 			lastSent = undefined;
 			if (!view.hidden) {
-				refit();
+				refit(true);
 				term.focus();
 			}
 		}
-		const observer = new ResizeObserver(refit);
-		observer.observe(element);
-		let expiry: ReturnType<typeof setTimeout> | undefined;
-		const typed = term.onData((data) => {
-			if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: "in", d: data }));
-		});
-		const connect = async () => {
-			if (connecting || stopped) return;
-			connecting = true;
-			let answer: Awaited<ReturnType<Kept["attach"]>>;
-			try {
-				answer = await view.attach();
-			} finally {
-				connecting = false;
-			}
-			if (stopped) return;
-			if (answer.kind !== "done" || answer.value === undefined) {
-				say({ kind: "said", text: "error" in answer ? String(answer.error) : t("noTerminals") });
-				if (!view.hidden) retry = setTimeout(connect, RETRY_MS * 2);
+
+		const observer = new ResizeObserver(() => {
+			if (view.hidden || !isLaidOut(host)) return;
+			// Skip redundant fit/size work when the box dimensions did not change cell count.
+			const proposed = measureSize();
+			if (theirs === undefined && proposed !== undefined && proposed.cols === term.cols && proposed.rows === term.rows) {
 				return;
 			}
-			const opened = new WebSocket(socketUrl(answer.value.url, location));
-			opened.binaryType = "arraybuffer";
-			socket = opened;
-			lastSent = undefined;
-			// Messages that come before the fonts wait for them: drawn sooner, they'd be measured in a fallback's cells.
-			const handle = ({ data }: MessageEvent) => {
-				if (stopped) return;
-				if (data instanceof ArrayBuffer) {
-					term.write(new Uint8Array(data));
-					return;
+			refit(false);
+		});
+		observer.observe(element);
+
+		let expiry: ReturnType<typeof setTimeout> | undefined;
+		const typed = term.onData((data) => {
+			subscription?.sendInput(data);
+		});
+
+		const handleMessage = (said: MuxServerMessage) => {
+			if (stopped) return;
+			if (said.t === "preview") {
+				if (view.status.kind === "live") return;
+				term.reset();
+				term.write(said.vt);
+				host.dataset.preview = "";
+				return;
+			}
+			if (said.t === "init") {
+				delete host.dataset.preview;
+				term.reset();
+				linesAboveBottom = 0;
+				needsRestore = true;
+				updateUi({ hasFullHistory: said.partial !== true, loadingHistory: false });
+				say({ kind: "live" });
+				if (typeof said.cols === "number" && typeof said.rows === "number") {
+					lastSent = { cols: said.cols, rows: said.rows };
 				}
-				const said = JSON.parse(String(data)) as {
-					t?: string;
-					vt?: string;
-					cols?: number;
-					rows?: number;
-					message?: string;
-					code?: number;
-					foreground?: unknown;
-					background?: unknown;
-					cursor?: unknown;
-					palette?: unknown;
-				};
-				if (said.t === "preview") {
-					// The last screen kept, dimmed until the live one comes (screens.ts on the server).
-					if (view.status.kind === "live") return;
-					term.reset();
-					term.write(said.vt ?? "");
-					host.dataset.preview = "";
-					return;
-				}
-				if (said.t === "init") {
-					delete host.dataset.preview;
-					term.reset();
+				refit(false);
+				webgl?.clearTextureAtlas();
+				term.write(said.vt, () => {
 					linesAboveBottom = 0;
 					needsRestore = true;
-					say({ kind: "live" });
-					refit();
-					term.write(said.vt ?? "", () => {
-						linesAboveBottom = 0;
-						needsRestore = true;
-						scheduleRestore();
+					scheduleRestore();
+				});
+			} else if (said.t === "sync") {
+				// Cold-stream catch-up: only replace screen if user hasn't scrolled up or started selecting.
+				if (linesAboveBottom === 0 && !term.hasSelection()) {
+					term.reset();
+					term.write(said.vt, () => {
+						term.scrollToBottom();
 					});
-				} else if (said.t === "resize" && typeof said.cols === "number" && typeof said.rows === "number") {
-					if (said.cols !== term.cols || said.rows !== term.rows || theirs !== undefined) {
-						lastSent = undefined;
-						theirs = { cols: said.cols, rows: said.rows };
-						fitTheirs();
+				}
+			} else if (said.t === "history") {
+				const shouldScrollUp = pendingScrollUpAfterHistory;
+				pendingScrollUpAfterHistory = false;
+				term.reset();
+				updateUi({ hasFullHistory: true, loadingHistory: false });
+				term.write(said.vt, () => {
+					if (shouldScrollUp && term.buffer.active.baseY > 0) {
+						const jump = Math.max(1, Math.floor(term.rows / 2));
+						term.scrollLines(-jump);
+						captureScroll();
+					} else {
+						linesAboveBottom = 0;
+						scheduleRestore();
 					}
-				} else if (said.t === "theme") {
-					// Rex's full theme (including 256-color palette) only when dark; switches back cleanly to DEFAULT_THEME when light.
-					term.options.theme = resolveTheme(said);
-					webgl?.clearTextureAtlas();
-					term.refresh(0, term.rows - 1);
-					syncSurface(host.parentElement);
-				} else if (said.t === "exit") say({ kind: "said", text: t("exited", String(said.code ?? "")) });
-				else if (said.t === "error") say({ kind: "said", text: said.message ?? t("noTerminals") });
-			};
-			opened.onmessage = (event) => {
-				if (stopped) return;
-				if (fontsIn) handle(event);
-				else early.push(() => handle(event));
-			};
-			opened.onclose = ({ code }) => {
-				if (stopped || socket !== opened) return;
-				// Hidden: nobody to show a new connection to; the next view starts afresh.
-				if (view.hidden) return dispose();
-				if (code === CLOSE_GONE) return say({ kind: "said", text: t("gone") });
-				if (code === CLOSE_FORBIDDEN) return say({ kind: "said", text: t("ownersOnly") });
-				say({ kind: "connecting" });
-				retry = setTimeout(connect, RETRY_MS);
-			};
+				});
+			} else if (said.t === "resize") {
+				if (said.cols !== term.cols || said.rows !== term.rows || theirs !== undefined) {
+					lastSent = undefined;
+					theirs = { cols: said.cols, rows: said.rows };
+					fitTheirs();
+				}
+			} else if (said.t === "theme") {
+				term.options.theme = resolveTheme(said);
+				webgl?.clearTextureAtlas();
+				term.refresh(0, term.rows - 1);
+				syncSurface(host.parentElement);
+			} else if (said.t === "exit") {
+				say({ kind: "said", text: t("exited", String(said.code ?? "")) });
+			} else if (said.t === "error") {
+				say({ kind: "said", text: said.gone ? t("gone") : said.message || t("noTerminals") });
+			}
 		};
-		// Connected at once, drawn with the fonts in: a fallback's cells would size the terminal wrong. On a fresh page the
-		// fonts take about half a second, which the connection (and the kept screen it brings first) needn't wait for.
-		let fontsIn = false;
+
+		const handleOutput = (bytes: Uint8Array) => {
+			if (!stopped) term.write(bytes);
+		};
+
+		// Global font readiness: 0ms synchronous after the first terminal on the page loaded fonts once.
+		const pendingFonts = ensureFontsLoaded();
+		let fontsIn = pendingFonts === undefined;
 		const early: (() => void)[] = [];
-		void connect();
-		const icons = document.fonts.load(`13px "${SYMBOLS_FAMILY}"`, "").catch(() => []);
-		void Promise.all([icons, document.fonts.ready]).then(() => {
-			if (stopped) return;
-			fontsIn = true;
-			// Glyphs drawn before the fonts came in are drawn again with them.
-			webgl?.clearTextureAtlas();
-			refit();
-			for (const draw of early.splice(0)) draw();
+
+		// Fit xterm immediately if fonts are already loaded so `getSize()` reports exact cell dims on frame 1!
+		if (fontsIn && isLaidOut(host)) {
+			try {
+				fit.fit();
+			} catch {
+				// Will fit when laid out.
+			}
+		}
+
+		subscription = rexMuxClient.subscribe({
+			terminal,
+			getSize: measureSize,
+			onMessage: (msg) => {
+				if (stopped) return;
+				if (fontsIn) handleMessage(msg);
+				else early.push(() => handleMessage(msg));
+			},
+			onOutput: (bytes) => {
+				if (stopped) return;
+				if (fontsIn) handleOutput(bytes);
+				else early.push(() => handleOutput(bytes));
+			},
+			onDisconnected: ({ forbidden, error }) => {
+				if (stopped) return;
+				if (forbidden) return say({ kind: "said", text: t("ownersOnly") });
+				if (error !== undefined && view.status.kind !== "live") {
+					say({ kind: "said", text: error === "no-fetcher" || error === "failed" ? t("noTerminals") : error });
+					return;
+				}
+				if (view.status.kind === "live") say({ kind: "connecting" });
+			},
 		});
+
+		if (pendingFonts !== undefined) {
+			void pendingFonts.then(() => {
+				if (stopped) return;
+				fontsIn = true;
+				webgl?.clearTextureAtlas();
+				refit(false);
+				for (const draw of early.splice(0)) draw();
+			});
+		}
+
 		function show(box: HTMLDivElement) {
 			clearTimeout(expiry);
 			view.hidden = false;
-			lastSent = undefined;
-			box.append(host);
+			const sameParent = host.parentElement === box;
+			if (!sameParent) box.append(host);
 			syncSurface(box);
 			observer.disconnect();
 			observer.observe(box);
 			say(view.status);
 			view.reportUi(view.ui);
-			refit();
-			// Clear cached WebGL glyph tiles after re-attaching host to the DOM so switching sessions never shows garbled tiles.
+
+			// Only reclaim/refit if Mobile Rex took ownership (`theirs !== undefined`) or container dimensions changed.
+			const proposed = measureSize();
+			const sizeDrifted =
+				proposed !== undefined && (proposed.cols !== term.cols || proposed.rows !== term.rows);
+			if (theirs !== undefined || sizeDrifted) {
+				lastSent = undefined;
+				refit(theirs !== undefined);
+			}
+			// Always refresh the WebGL glyph texture atlas after unhiding (Windows/ANGLE can corrupt cached glyph tiles
+			// even when the canvas stayed in DOM under `display: none`), while still avoiding DOM moves & Rex RPCs.
 			requestAnimationFrame(() => {
 				if (stopped || view.hidden) return;
 				if (webgl === undefined) attachWebgl();
 				refreshAtlas();
 			});
 			if (needsRestore && scrollFrame === undefined) scheduleRestore();
-			if (socket === undefined && !connecting && retry === undefined) void connect();
+			// If the shared mux dropped while backgrounded, wake it immediately with 0ms backoff.
+			rexMuxClient.wakeNow();
 		}
+
 		function hide() {
 			if (stopped) return;
 			if (!needsRestore) linesAboveBottom = Math.max(0, term.buffer.active.baseY - term.buffer.active.viewportY);
 			view.hidden = true;
 			needsRestore = true;
-			clearTimeout(retry);
-			retry = undefined;
 			stopWheel();
 			if (scrollFrame !== undefined) {
 				cancelAnimationFrame(scrollFrame);
@@ -847,23 +962,30 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			view.reportUi = () => undefined;
 			view.reportFontSize = () => undefined;
 			observer.disconnect();
-			host.remove();
+			// Keep `host` attached inside its mounted pane container for zero-churn in-session tab switches!
+			// Real component unmount calls `detachIfIn(box)` to release the old container cleanly.
 			expiry = setTimeout(dispose, KEEP_MS);
-			// The newest hidden last; past KEEP_MAX the oldest go.
 			kept.delete(terminal);
 			kept.set(terminal, view);
 			let hidden = [...kept.values()].filter((each) => each.hidden).length;
-			for (const each of [...kept.values()])
+			for (const each of [...kept.values()]) {
 				if (hidden > KEEP_MAX && each.hidden) {
 					each.dispose();
 					hidden -= 1;
 				}
+			}
 		}
+
+		function detachIfIn(container: HTMLDivElement | null) {
+			if (!stopped && container !== null && host.parentElement === container) {
+				host.remove();
+			}
+		}
+
 		function dispose() {
 			if (stopped) return;
 			stopped = true;
 			if (kept.get(terminal) === view) kept.delete(terminal);
-			clearTimeout(retry);
 			clearTimeout(expiry);
 			clearTimeout(copiedTimer);
 			stopWheel();
@@ -876,7 +998,6 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			viewport?.removeEventListener("scroll", onViewportScroll);
 			window.removeEventListener("focus", restoreOnReturn);
 			document.removeEventListener("visibilitychange", restoreOnReturn);
-			// Release GPU WebGL context immediately when the terminal view is finally destroyed.
 			for (const canvas of host.querySelectorAll("canvas")) {
 				try {
 					canvas.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
@@ -889,11 +1010,14 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			linkProvider.dispose();
 			scrolled.dispose();
 			typed.dispose();
-			socket?.close();
+			subscription?.unsubscribe();
+			subscription = undefined;
 			term.dispose();
 		}
+
 		return () => hide();
 	}, [ready, terminal, shown]);
+
 	useEffect(() => {
 		if (!shown) return;
 		const onKeyDown = (event: KeyboardEvent) => {
@@ -908,6 +1032,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		document.addEventListener("keydown", onKeyDown);
 		return () => document.removeEventListener("keydown", onKeyDown);
 	}, [terminal, shown]);
+
 	const changeFontSize = (next: number) => {
 		const clamped = clampFontSize(next);
 		writeFontSize(clamped);
@@ -927,7 +1052,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			<div className={styles.rexScreen} ref={box}>
 				<div
 					className={styles.rexToolbar}
-					data-active={ui.hasSelection || ui.copied ? "true" : "false"}
+					data-active={ui.hasSelection || ui.copied || ui.loadingHistory ? "true" : "false"}
 					data-rex-toolbar=""
 				>
 					{ui.hasSelection || ui.copied ? (
@@ -991,6 +1116,21 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 					>
 						A+
 					</button>
+					{!ui.hasFullHistory ? (
+						<>
+							<span aria-hidden className={styles.rexToolSep} />
+							<button
+								className={styles.rexToolBtn}
+								data-rex-action="history"
+								disabled={ui.loadingHistory}
+								onClick={() => kept.get(terminal)?.loadHistory(true)}
+								onMouseDown={keepSelection}
+								type="button"
+							>
+								{ui.loadingHistory ? t("loadingHistory") : t("history")}
+							</button>
+						</>
+					) : null}
 					<span aria-hidden className={styles.rexToolSep} />
 					<button
 						className={styles.rexToolBtn}

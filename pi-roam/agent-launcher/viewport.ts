@@ -11,6 +11,25 @@ export function shouldHideDuringBulkWrite(vtLength: number): boolean {
 	return vtLength > INLINE_ATOMIC_VT_MAX_BYTES;
 }
 
+/**
+ * Picks a consistent starting DOM `scrollTop` for smooth wheel scrolling.
+ * If DOM `scrollTop` is stale (for example `0` right after reparenting or `history` write while xterm is at `baseY`),
+ * derives the pixel position from xterm's authoritative `viewportY / baseY` ratio so the first wheel tick never jumps.
+ */
+export function wheelStartScrollTop(
+	domScrollTop: number,
+	maxScroll: number,
+	viewportY: number,
+	baseY: number,
+	rowHeight: number,
+): number {
+	if (maxScroll <= 0 || baseY <= 0) return Math.max(0, Math.min(maxScroll, domScrollTop));
+	const clamped = Math.max(0, Math.min(maxScroll, domScrollTop));
+	const expected = Math.round((Math.max(0, Math.min(baseY, viewportY)) / baseY) * maxScroll);
+	const tolerance = Math.max(4, rowHeight * 2);
+	return Math.abs(clamped - expected) > tolerance ? expected : clamped;
+}
+
 const MOUSE_TRACKING_MODES = new Set([1000, 1002, 1003]);
 const WHEEL_LINE_MODE = 1;
 const WHEEL_PAGE_MODE = 2;

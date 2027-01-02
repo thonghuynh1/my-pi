@@ -757,3 +757,58 @@ it("drains blob_read to EOF when JSON escaping splits the tail across chunks so 
 	h.unsubscribe();
 	hub.dispose();
 });
+
+it("waits for an active resize flood to settle before formatting history so ESC[3J never returns a blank 1-line screen", async () => {
+	const sockets: FakeDataSocket[] = [];
+	let fullScreen = "MID_FLOOD_BLANK_1_LINE";
+	const ctrl = new FakeControl("client:pi-view", (method, payload) => {
+		if (method === "session.own_block") return { blocks: [{ block_id: ROW_A.terminal, owner: "client:pi-view" }] };
+		if (method === "data.connect") return { ticket: TICKET };
+		if (method === "com.superlogical.terminal.format") {
+			const args = payload.args as { area?: unknown };
+			return { content: args.area !== undefined ? "ACTIVE" : fullScreen };
+		}
+		return {};
+	});
+
+	const hub = new RexTerminalHubCore({
+		openControl: async () => ctrl,
+		openDataSocket: () => {
+			const s = new FakeDataSocket();
+			sockets.push(s);
+			return s;
+		},
+		resizeSettleMs: 0,
+		floodThresholdBytes: 500,
+		floodStageMs: 15,
+		floodQuietMs: 35,
+		floodMaxMuteMs: 500,
+	});
+
+	const rec = makeRecorder();
+	const h = hub.subscribe(ROW_A, rec.sub, { cols: 147, rows: 46 });
+	await flush();
+	const ds = sockets[0];
+	assert.ok(ds !== undefined);
+	ds.openNow();
+	await flush();
+	ds.emit("message", makeWelcome(), true);
+	ds.emit("message", apc({ type: "resize", cols: 147, rows: 46, owner: "client:pi-view" }), true);
+	await flush();
+
+	// Trigger a resize flood (ESC[3J wipes scrollback mid-redraw) and immediately request history!
+	h.resize({ cols: 141, rows: 46 }, true);
+	await flush();
+	ds.emit("message", Buffer.from("\x1b[2J\x1b[3J\x1b[Hesc to cancel"), true);
+	h.requestHistory();
+	await new Promise((resolve) => setTimeout(resolve, 15));
+	assert.equal(rec.log.histories.length, 0, "must wait while floodMuted instead of sending mid-flood 1-line screen");
+
+	// Now flood settles with full history intact!
+	fullScreen = "FULL_SETTLED_SCROLLBACK\n> PROMPT";
+	await new Promise((resolve) => setTimeout(resolve, 60));
+	assert.deepEqual(rec.log.histories, ["FULL_SETTLED_SCROLLBACK\n> PROMPT"]);
+
+	h.unsubscribe();
+	hub.dispose();
+});

@@ -1022,6 +1022,11 @@ export class RexTerminalHubCore {
 		if (!isActive()) return;
 		await this.#ensureSessionAttached(ctrl, channel.session);
 		if (!isActive()) return;
+		// Never capture scrollback mid-resize-flood (agy's ESC[3J wipes scrollback before re-dumping it!).
+		if (channel.floodMuted) {
+			await this.#waitForFloodSettle(channel);
+			if (!isActive()) return;
+		}
 
 		const reply = await ctrl.call<FormatReply>("com.superlogical.terminal.format", {
 			session_id: channel.session,

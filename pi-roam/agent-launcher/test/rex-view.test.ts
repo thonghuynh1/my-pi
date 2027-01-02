@@ -91,3 +91,13 @@ it("keeps small active snapshots inline-atomic and hides canvas only for large s
 	assert.equal(shouldHideDuringBulkWrite(INLINE_ATOMIC_VT_MAX_BYTES + 1), true);
 	assert.equal(shouldHideDuringBulkWrite(200_000), true);
 });
+
+it("recovers stale DOM scrollTop from xterm viewportY/baseY on first wheel tick without jumping to top", async () => {
+	const { wheelStartScrollTop } = await import("../viewport.ts");
+	// Stale DOM scrollTop=0 right after reparent/history write while xterm is at bottom (line 877/900):
+	assert.equal(wheelStartScrollTop(0, 18_000, 877, 900, 20), 17_540);
+	// Normal in-sync DOM scrollTop within 2 rows of expected stays untouched (preserves sub-row smooth position):
+	assert.equal(wheelStartScrollTop(17_525, 18_000, 877, 900, 20), 17_525);
+	// At real top (viewportY=0, domScrollTop=0) stays at 0:
+	assert.equal(wheelStartScrollTop(0, 18_000, 0, 900, 20), 0);
+});

@@ -43,6 +43,7 @@ import {
 	shouldSnapToBottom,
 	smoothStep,
 	wheelPixels,
+	wheelStartScrollTop,
 } from "./viewport.ts";
 import { XTERM_CSS } from "./xterm-style.ts";
 
@@ -597,7 +598,9 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		const onViewportScroll = () => {
 			if (view.hidden || needsRestore || !isLaidOut(host) || viewport === null) return;
 			const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+			const scrollingUp = wheelFrame !== undefined && !wheelDown;
 			if (
+				!scrollingUp &&
 				shouldSnapToBottom(viewport.scrollTop, maxScroll, 0, term.buffer.active.viewportY, term.buffer.active.baseY)
 			) {
 				term.scrollToBottom();
@@ -666,10 +669,20 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				return false;
 			}
 			if (event.shiftKey || event.deltaY === 0 || viewport === null) return true;
+			// User took control of scrolling: cancel any pending post-switch restore so it never yanks them back.
+			if (needsRestore) {
+				needsRestore = false;
+				if (scrollFrame !== undefined) {
+					cancelAnimationFrame(scrollFrame);
+					scrollFrame = undefined;
+				}
+			}
 			const active = term.buffer.active;
 			// Automatic on-demand scrollback hydration when wheeling up at the top of a fast active-only load.
 			if (shouldAutoLoadHistory(view.ui.hasFullHistory, view.ui.loadingHistory, event.deltaY, active.viewportY)) {
 				loadHistory(true);
+				event.preventDefault();
+				return false;
 			}
 			const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
 			if (shouldSnapToBottom(viewport.scrollTop, maxScroll, event.deltaY, active.viewportY, active.baseY)) {
@@ -690,7 +703,13 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			event.preventDefault();
 			wheelDown = deltaPx > 0;
 			if (wheelTarget === undefined) {
-				wheelCurrent = viewport.scrollTop;
+				wheelCurrent = wheelStartScrollTop(
+					viewport.scrollTop,
+					maxScroll,
+					active.viewportY,
+					active.baseY,
+					rowHeight,
+				);
 				wheelTarget = wheelCurrent;
 			}
 			wheelTarget = Math.max(0, Math.min(maxScroll, wheelTarget + deltaPx));
@@ -724,22 +743,24 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		const applyScroll = () => {
 			if (stopped || view.hidden || !isLaidOut(host)) return false;
 			stopWheel();
-			const target = restoredScroll(
-				term.buffer.active.baseY,
-				linesAboveBottom,
-				viewport?.scrollHeight ?? 0,
-				viewport?.clientHeight ?? 0,
-			);
+			const baseY = term.buffer.active.baseY;
+			const scrollHeight = viewport?.scrollHeight ?? 0;
+			const clientHeight = viewport?.clientHeight ?? 0;
+			const maxScroll = Math.max(0, scrollHeight - clientHeight);
+			const target = restoredScroll(baseY, linesAboveBottom, scrollHeight, clientHeight);
 			if (target.atBottom) {
 				term.scrollToBottom();
-				if (viewport !== null && viewport.scrollTop < target.scrollTop) viewport.scrollTop = target.scrollTop;
+				if (viewport !== null && maxScroll > 0 && viewport.scrollTop < target.scrollTop) {
+					viewport.scrollTop = target.scrollTop;
+				}
 			} else {
 				term.scrollToLine(target.line);
-				if (viewport !== null) viewport.scrollTop = target.scrollTop;
+				// Never write scrollTop=0 while xterm's scrollHeight hasn't synced yet after reparent/reset!
+				if (viewport !== null && maxScroll > 0) viewport.scrollTop = target.scrollTop;
 			}
 			term.refresh(0, term.rows - 1);
 			updateUi({ scrolledUp: !target.atBottom });
-			return true;
+			return baseY <= 0 || maxScroll > 0;
 		};
 		function jumpToBottom(): void {
 			stopWheel();
@@ -794,7 +815,13 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			}
 			sendSize(forceClaim);
 			if (needsRestore) scheduleRestore();
-			else if (linesAboveBottom === 0) term.scrollToBottom();
+			else if (
+				linesAboveBottom === 0 &&
+				wheelFrame === undefined &&
+				term.buffer.active.viewportY >= term.buffer.active.baseY
+			) {
+				term.scrollToBottom();
+			}
 		};
 		function setFontSize(size: number): void {
 			const clamped = clampFontSize(size);
@@ -914,6 +941,8 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			} else if (said.t === "sync") {
 				// Skip identical sync frames and never disrupt a user who scrolled up or started selecting text.
 				if (said.vt !== lastBulkVt && linesAboveBottom === 0 && !term.hasSelection()) {
+					// `sync` carries an active-only screen (baseY=0); mark history unloaded so wheeling up re-hydrates scrollback.
+					updateUi({ hasFullHistory: false, loadingHistory: false });
 					writeBulkAtomic(said.vt, () => {
 						term.scrollToBottom();
 					});
@@ -922,12 +951,23 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				const shouldScrollUp = pendingScrollUpAfterHistory;
 				pendingScrollUpAfterHistory = false;
 				updateUi({ hasFullHistory: true, loadingHistory: false });
+				stopWheel();
 				writeBulkAtomic(said.vt, () => {
+					stopWheel();
 					if (shouldScrollUp && term.buffer.active.baseY > 0) {
 						needsRestore = false;
-						const jump = Math.max(1, Math.floor(term.rows / 2));
+						const jump = Math.min(6, Math.max(3, Math.floor(term.rows / 6)));
 						term.scrollLines(-jump);
 						captureScroll();
+						// Sync DOM scrollTop once xterm's Viewport updates scrollHeight so the next wheel tick never jumps to 0.
+						requestAnimationFrame(() => {
+							if (stopped || view.hidden || viewport === null || wheelFrame !== undefined) return;
+							const active = term.buffer.active;
+							const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+							if (active.baseY > 0 && maxScroll > 0) {
+								viewport.scrollTop = Math.round((active.viewportY / active.baseY) * maxScroll);
+							}
+						});
 					} else {
 						linesAboveBottom = 0;
 						scheduleRestore();

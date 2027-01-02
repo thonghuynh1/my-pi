@@ -1,6 +1,15 @@
 export const DEFAULT_FONT_SIZE = 14;
 export const MIN_USER_FONT_SIZE = 9;
 export const MAX_USER_FONT_SIZE = 22;
+/** Trailing debounce for continuous drag/sidebar-animation resizes so ConPTY & inline TUIs (agy) reflow once at settle. */
+export const RESIZE_DEBOUNCE_MS = 120;
+/** Snapshots at or below this size (~7-11 KB active screens) parse in one atomic `ESC c + vt` frame with zero blank flash. */
+export const INLINE_ATOMIC_VT_MAX_BYTES = 32_768;
+
+/** Whether a bulk VT write is large enough (e.g. 200 KB scrollback history) to hide the canvas until scroll settles. */
+export function shouldHideDuringBulkWrite(vtLength: number): boolean {
+	return vtLength > INLINE_ATOMIC_VT_MAX_BYTES;
+}
 
 const MOUSE_TRACKING_MODES = new Set([1000, 1002, 1003]);
 const WHEEL_LINE_MODE = 1;
@@ -82,4 +91,18 @@ export function shouldAutoLoadHistory(
 	viewportY: number,
 ): boolean {
 	return !hasFullHistory && !loadingHistory && deltaY < 0 && viewportY <= 0;
+}
+
+/** Computes integer character cell pixel dimensions from the rendered xterm screen box and cell grid. */
+export function measureCellPx(
+	screenRect: { readonly width: number; readonly height: number } | undefined,
+	cols: number,
+	rows: number,
+): { readonly cellWidthPx: number; readonly cellHeightPx: number } | undefined {
+	if (screenRect === undefined || cols <= 0 || rows <= 0 || screenRect.width <= 0 || screenRect.height <= 0) {
+		return undefined;
+	}
+	const cellWidthPx = Math.max(1, Math.min(256, Math.round(screenRect.width / cols)));
+	const cellHeightPx = Math.max(1, Math.min(256, Math.round(screenRect.height / rows)));
+	return { cellWidthPx, cellHeightPx };
 }

@@ -74,3 +74,20 @@ it("auto-loads scrollback history only when wheeling up at the top of a fast par
 	assert.equal(shouldAutoLoadHistory(false, false, 120, 0), false);
 	assert.equal(shouldAutoLoadHistory(false, false, -120, 5), false);
 });
+
+it("computes integer character cell pixel metrics and guards zero/invalid rects", async () => {
+	const { measureCellPx } = await import("../viewport.ts");
+	assert.deepEqual(measureCellPx({ width: 963, height: 874 }, 107, 46), { cellWidthPx: 9, cellHeightPx: 19 });
+	assert.equal(measureCellPx(undefined, 107, 46), undefined);
+	assert.equal(measureCellPx({ width: 0, height: 800 }, 107, 46), undefined);
+	assert.equal(measureCellPx({ width: 963, height: 874 }, 0, 46), undefined);
+});
+
+it("keeps small active snapshots inline-atomic and hides canvas only for large scrollback snapshots", async () => {
+	const { shouldHideDuringBulkWrite, INLINE_ATOMIC_VT_MAX_BYTES } = await import("../viewport.ts");
+	assert.equal(shouldHideDuringBulkWrite(0), false);
+	assert.equal(shouldHideDuringBulkWrite(9_279), false);
+	assert.equal(shouldHideDuringBulkWrite(INLINE_ATOMIC_VT_MAX_BYTES), false);
+	assert.equal(shouldHideDuringBulkWrite(INLINE_ATOMIC_VT_MAX_BYTES + 1), true);
+	assert.equal(shouldHideDuringBulkWrite(200_000), true);
+});

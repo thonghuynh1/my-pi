@@ -9,10 +9,21 @@ export type MuxClientMessage =
 			readonly terminal: string;
 			readonly cols?: number;
 			readonly rows?: number;
+			readonly cellWidthPx?: number;
+			readonly cellHeightPx?: number;
 	  }
 	| { readonly t: "unsub"; readonly ch: number }
 	| { readonly t: "in"; readonly ch: number; readonly d: string }
-	| { readonly t: "size"; readonly ch: number; readonly cols: number; readonly rows: number; readonly claim?: boolean }
+	| {
+			readonly t: "size";
+			readonly ch: number;
+			readonly cols: number;
+			readonly rows: number;
+			readonly cellWidthPx?: number;
+			readonly cellHeightPx?: number;
+			readonly claim?: boolean;
+	  }
+	| { readonly t: "disown"; readonly ch?: number }
 	| { readonly t: "history"; readonly ch: number };
 
 export type MuxServerMessage =
@@ -73,6 +84,11 @@ export function reconnectDelayMs(attempt: number): number {
 /** Validates terminal dimensions sent over the wire. */
 export function isTerminalSize(value: unknown): value is number {
 	return typeof value === "number" && Number.isInteger(value) && value >= 2 && value <= 1000;
+}
+
+/** Validates character cell pixel dimensions (`cell_width_px` / `cell_height_px`). */
+export function isCellPx(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 256;
 }
 
 /** Validates a positive uint32 channel identifier. */

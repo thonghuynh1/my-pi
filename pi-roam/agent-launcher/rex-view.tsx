@@ -26,7 +26,7 @@ import styles from "./launcher.module.css";
 import { findLinksInLine, labelForTarget, parseLinkTarget } from "./links.ts";
 import { messages } from "./messages.ts";
 import type { MuxServerMessage } from "./mux-protocol.ts";
-import { type MuxSubscription, type MuxUrlFetcher, rexMuxClient } from "./rex-mux-client.ts";
+import { type MuxSubscription, type MuxTerminalSize, type MuxUrlFetcher, rexMuxClient } from "./rex-mux-client.ts";
 import { DEFAULT_THEME, resolveTheme } from "./theme.ts";
 import {
 	clampFontSize,
@@ -35,8 +35,11 @@ import {
 	isLaidOut,
 	MAX_USER_FONT_SIZE,
 	MIN_USER_FONT_SIZE,
+	measureCellPx,
+	RESIZE_DEBOUNCE_MS,
 	restoredScroll,
 	shouldAutoLoadHistory,
+	shouldHideDuringBulkWrite,
 	shouldSnapToBottom,
 	smoothStep,
 	wheelPixels,
@@ -68,11 +71,14 @@ function addStyle(): void {
 let fontsLoadedGlobal = false;
 let fontsPromiseGlobal: Promise<void> | undefined;
 
+const FONT_LOAD_TIMEOUT_MS = 500;
+
 function ensureFontsLoaded(): Promise<void> | undefined {
 	if (fontsLoadedGlobal) return undefined;
 	if (fontsPromiseGlobal === undefined) {
 		const icons = document.fonts.load(`13px "${SYMBOLS_FAMILY}"`, "").catch(() => []);
-		fontsPromiseGlobal = Promise.all([icons, document.fonts.ready]).then(() => {
+		const timeout = new Promise<void>((resolve) => setTimeout(resolve, FONT_LOAD_TIMEOUT_MS));
+		fontsPromiseGlobal = Promise.race([Promise.all([icons, document.fonts.ready]), timeout]).then(() => {
 			fontsLoadedGlobal = true;
 		});
 	}
@@ -526,8 +532,14 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		};
 		attachWebgl();
 
+		/** Measures rendered character cell pixels from `.xterm-screen` so Rex clears stale mobile HiDPI cell metrics. */
+		const currentCellPx = () => {
+			const screen = host.querySelector<HTMLElement>(".xterm-screen");
+			return measureCellPx(screen?.getBoundingClientRect(), term.cols, term.rows);
+		};
+
 		/** Measures the terminal box in cells without mutating xterm options (avoids corrupting the WebGL glyph atlas). */
-		const measureSize = (): { readonly cols: number; readonly rows: number } | undefined => {
+		const measureSize = (): MuxTerminalSize | undefined => {
 			if (view.hidden || !isLaidOut(host)) return undefined;
 			if (term.options.fontSize !== baseFontSize) return undefined;
 			let proposed: { cols: number; rows: number } | undefined;
@@ -537,16 +549,19 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				proposed = undefined;
 			}
 			if (proposed !== undefined && proposed.cols >= 2 && proposed.rows >= 2) {
-				return { cols: proposed.cols, rows: proposed.rows };
+				const cellPx = currentCellPx();
+				return { cols: proposed.cols, rows: proposed.rows, ...(cellPx ?? {}) };
 			}
 			return undefined;
 		};
 
 		const sendSize = (forceClaim = false) => {
 			if (subscription === undefined) return;
-			if (!forceClaim && lastSent !== undefined && lastSent.cols === term.cols && lastSent.rows === term.rows) return;
+			if (!forceClaim && lastSent !== undefined && lastSent.cols === term.cols && lastSent.rows === term.rows)
+				return;
 			lastSent = { cols: term.cols, rows: term.rows };
-			subscription.sendSize(term.cols, term.rows, true);
+			const cellPx = currentCellPx();
+			subscription.sendSize({ cols: term.cols, rows: term.rows, ...(cellPx ?? {}) }, true);
 		};
 
 		/** The size Rex last said, when it isn't the one asked (e.g. Mobile Rex app owns the terminal). */
@@ -582,7 +597,9 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		const onViewportScroll = () => {
 			if (view.hidden || needsRestore || !isLaidOut(host) || viewport === null) return;
 			const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-			if (shouldSnapToBottom(viewport.scrollTop, maxScroll, 0, term.buffer.active.viewportY, term.buffer.active.baseY)) {
+			if (
+				shouldSnapToBottom(viewport.scrollTop, maxScroll, 0, term.buffer.active.viewportY, term.buffer.active.baseY)
+			) {
 				term.scrollToBottom();
 			}
 			captureScroll();
@@ -608,7 +625,8 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		const onClickCapture = (event: MouseEvent) => {
 			const down = ctrlDown;
 			ctrlDown = undefined;
-			const freshUp = activatedOnUp !== undefined && Date.now() - activatedOnUp.at < 400 ? activatedOnUp.raw : undefined;
+			const freshUp =
+				activatedOnUp !== undefined && Date.now() - activatedOnUp.at < 400 ? activatedOnUp.raw : undefined;
 			activatedOnUp = undefined;
 			if (event.button !== 0 || (!event.ctrlKey && !event.metaKey)) return;
 			if (down !== undefined && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) return;
@@ -754,7 +772,16 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			if (term.cols !== theirs.cols || term.rows !== theirs.rows) term.resize(theirs.cols, theirs.rows);
 			if (linesAboveBottom === 0) term.scrollToBottom();
 		};
+		let resizeDebounce: ReturnType<typeof setTimeout> | undefined;
+		const cancelResizeDebounce = () => {
+			if (resizeDebounce !== undefined) {
+				clearTimeout(resizeDebounce);
+				resizeDebounce = undefined;
+			}
+		};
+
 		const refit = (forceClaim = false) => {
+			cancelResizeDebounce();
 			if (view.hidden || !isLaidOut(host)) return;
 			theirs = undefined;
 			const sizeChanged = term.options.fontSize !== baseFontSize;
@@ -783,12 +810,31 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 
 		const observer = new ResizeObserver(() => {
 			if (view.hidden || !isLaidOut(host)) return;
-			// Skip redundant fit/size work when the box dimensions did not change cell count.
-			const proposed = measureSize();
-			if (theirs === undefined && proposed !== undefined && proposed.cols === term.cols && proposed.rows === term.rows) {
+			// Background window resize while Rex Desktop / Mobile Rex owns the block: rescale locally, never steal ownership.
+			if (theirs !== undefined && !document.hasFocus()) {
+				fitTheirs();
 				return;
 			}
-			refit(false);
+			const proposed = measureSize();
+			if (
+				theirs === undefined &&
+				proposed !== undefined &&
+				proposed.cols === term.cols &&
+				proposed.rows === term.rows
+			) {
+				return;
+			}
+			// Trailing debounce so splitter drags & sidebar transitions send 1 clean resize to ConPTY + agy instead of 10-30.
+			cancelResizeDebounce();
+			resizeDebounce = setTimeout(() => {
+				resizeDebounce = undefined;
+				if (stopped || view.hidden || !isLaidOut(host)) return;
+				if (theirs !== undefined && !document.hasFocus()) {
+					fitTheirs();
+					return;
+				}
+				refit(false);
+			}, RESIZE_DEBOUNCE_MS);
 		});
 		observer.observe(element);
 
@@ -797,18 +843,50 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			subscription?.sendInput(data);
 		});
 
+		/** Coordinates visibility hiding across reparenting (`show`) and bulk snapshot writes so neither unhides early. */
+		let reparentHiding = false;
+		let bulkWriteHiding = false;
+		const syncVisibility = () => {
+			host.style.visibility = reparentHiding || bulkWriteHiding ? "hidden" : "";
+		};
+
+		/**
+		 * Writes a full VT snapshot (`init`, `sync`, or `history`) using parser-safe `term.reset()`.
+		 * Large scrollback snapshots (>32 KB, e.g. 200 KB `history`) stay hidden until scroll settles at the target row.
+		 */
+		let bulkWriteSeq = 0;
+		let lastBulkVt: string | undefined;
+		const writeBulkAtomic = (vt: string, afterWrite: () => void) => {
+			const seq = ++bulkWriteSeq;
+			lastBulkVt = vt;
+			const hide = shouldHideDuringBulkWrite(vt.length);
+			if (hide) {
+				bulkWriteHiding = true;
+				syncVisibility();
+			}
+			term.reset();
+			term.write(vt, () => {
+				if (stopped || seq !== bulkWriteSeq) return;
+				afterWrite();
+				if (hide) {
+					bulkWriteHiding = false;
+					syncVisibility();
+				}
+			});
+		};
+
 		const handleMessage = (said: MuxServerMessage) => {
 			if (stopped) return;
 			if (said.t === "preview") {
 				if (view.status.kind === "live") return;
-				term.reset();
-				term.write(said.vt);
 				host.dataset.preview = "";
+				writeBulkAtomic(said.vt, () => {
+					term.scrollToBottom();
+				});
 				return;
 			}
 			if (said.t === "init") {
 				delete host.dataset.preview;
-				term.reset();
 				linesAboveBottom = 0;
 				needsRestore = true;
 				updateUi({ hasFullHistory: said.partial !== true, loadingHistory: false });
@@ -816,28 +894,37 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 				if (typeof said.cols === "number" && typeof said.rows === "number") {
 					lastSent = { cols: said.cols, rows: said.rows };
 				}
-				refit(false);
+				// Fit locally; only send a follow-up size RPC if the measured grid actually differs from what Rex formatted.
+				if (!view.hidden && isLaidOut(host)) {
+					theirs = undefined;
+					term.options.fontSize = baseFontSize;
+					try {
+						fit.fit();
+					} catch {
+						// Not laid out yet.
+					}
+					if (said.cols !== term.cols || said.rows !== term.rows) sendSize(false);
+				}
 				webgl?.clearTextureAtlas();
-				term.write(said.vt, () => {
+				writeBulkAtomic(said.vt, () => {
 					linesAboveBottom = 0;
 					needsRestore = true;
 					scheduleRestore();
 				});
 			} else if (said.t === "sync") {
-				// Cold-stream catch-up: only replace screen if user hasn't scrolled up or started selecting.
-				if (linesAboveBottom === 0 && !term.hasSelection()) {
-					term.reset();
-					term.write(said.vt, () => {
+				// Skip identical sync frames and never disrupt a user who scrolled up or started selecting text.
+				if (said.vt !== lastBulkVt && linesAboveBottom === 0 && !term.hasSelection()) {
+					writeBulkAtomic(said.vt, () => {
 						term.scrollToBottom();
 					});
 				}
 			} else if (said.t === "history") {
 				const shouldScrollUp = pendingScrollUpAfterHistory;
 				pendingScrollUpAfterHistory = false;
-				term.reset();
 				updateUi({ hasFullHistory: true, loadingHistory: false });
-				term.write(said.vt, () => {
+				writeBulkAtomic(said.vt, () => {
 					if (shouldScrollUp && term.buffer.active.baseY > 0) {
+						needsRestore = false;
 						const jump = Math.max(1, Math.floor(term.rows / 2));
 						term.scrollLines(-jump);
 						captureScroll();
@@ -847,11 +934,10 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 					}
 				});
 			} else if (said.t === "resize") {
-				if (said.cols !== term.cols || said.rows !== term.rows || theirs !== undefined) {
-					lastSent = undefined;
-					theirs = { cols: said.cols, rows: said.rows };
-					fitTheirs();
-				}
+				if (said.cols === term.cols && said.rows === term.rows && theirs === undefined) return;
+				lastSent = undefined;
+				theirs = { cols: said.cols, rows: said.rows };
+				fitTheirs();
 			} else if (said.t === "theme") {
 				term.options.theme = resolveTheme(said);
 				webgl?.clearTextureAtlas();
@@ -865,84 +951,111 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 		};
 
 		const handleOutput = (bytes: Uint8Array) => {
-			if (!stopped) term.write(bytes);
+			if (stopped) return;
+			lastBulkVt = undefined;
+			term.write(bytes);
 		};
 
-		// Global font readiness: 0ms synchronous after the first terminal on the page loaded fonts once.
+		// Global font readiness (bounded to 500ms): 0ms synchronous after the first terminal on the page loaded fonts once.
 		const pendingFonts = ensureFontsLoaded();
-		let fontsIn = pendingFonts === undefined;
-		const early: (() => void)[] = [];
 
-		// Fit xterm immediately if fonts are already loaded so `getSize()` reports exact cell dims on frame 1!
-		if (fontsIn && isLaidOut(host)) {
-			try {
-				fit.fit();
-			} catch {
-				// Will fit when laid out.
-			}
-		}
-
-		subscription = rexMuxClient.subscribe({
-			terminal,
-			getSize: measureSize,
-			onMessage: (msg) => {
-				if (stopped) return;
-				if (fontsIn) handleMessage(msg);
-				else early.push(() => handleMessage(msg));
-			},
-			onOutput: (bytes) => {
-				if (stopped) return;
-				if (fontsIn) handleOutput(bytes);
-				else early.push(() => handleOutput(bytes));
-			},
-			onDisconnected: ({ forbidden, error }) => {
-				if (stopped) return;
-				if (forbidden) return say({ kind: "said", text: t("ownersOnly") });
-				if (error !== undefined && view.status.kind !== "live") {
-					say({ kind: "said", text: error === "no-fetcher" || error === "failed" ? t("noTerminals") : error });
-					return;
+		let subFrame: number | undefined;
+		const startSubscribe = () => {
+			if (stopped || subscription !== undefined) return;
+			if (isLaidOut(host)) {
+				try {
+					fit.fit();
+				} catch {
+					// Will fit when laid out.
 				}
-				if (view.status.kind === "live") say({ kind: "connecting" });
-			},
-		});
+			}
+			subscription = rexMuxClient.subscribe({
+				terminal,
+				getSize: measureSize,
+				onMessage: handleMessage,
+				onOutput: handleOutput,
+				onDisconnected: ({ forbidden, error }) => {
+					if (stopped) return;
+					if (forbidden) return say({ kind: "said", text: t("ownersOnly") });
+					if (error !== undefined && view.status.kind !== "live") {
+						say({ kind: "said", text: error === "no-fetcher" || error === "failed" ? t("noTerminals") : error });
+						return;
+					}
+					if (view.status.kind === "live") say({ kind: "connecting" });
+				},
+			});
+		};
+
+		// Wait for one-time page fonts (max 500ms) and at most 1 animation frame if not yet laid out so `sub` carries
+		// true Cascadia Mono `cols × rows` and never triggers a fallback-font double-resize on first load.
+		const launchSubscribe = () => {
+			if (stopped) return;
+			if (isLaidOut(host)) {
+				startSubscribe();
+			} else {
+				subFrame = requestAnimationFrame(() => {
+					subFrame = undefined;
+					startSubscribe();
+				});
+			}
+		};
 
 		if (pendingFonts !== undefined) {
 			void pendingFonts.then(() => {
 				if (stopped) return;
-				fontsIn = true;
 				webgl?.clearTextureAtlas();
-				refit(false);
-				for (const draw of early.splice(0)) draw();
+				launchSubscribe();
 			});
+		} else {
+			launchSubscribe();
 		}
 
 		function show(box: HTMLDivElement) {
 			clearTimeout(expiry);
 			view.hidden = false;
 			const sameParent = host.parentElement === box;
-			if (!sameParent) box.append(host);
+			if (!sameParent) {
+				// Hide while reparenting so Chromium's `scrollTop = 0` reset on DOM re-insertion never flashes line 0.
+				reparentHiding = true;
+				syncVisibility();
+				box.append(host);
+			}
 			syncSurface(box);
 			observer.disconnect();
 			observer.observe(box);
 			say(view.status);
 			view.reportUi(view.ui);
 
-			// Only reclaim/refit if Mobile Rex took ownership (`theirs !== undefined`) or container dimensions changed.
-			const proposed = measureSize();
-			const sizeDrifted =
-				proposed !== undefined && (proposed.cols !== term.cols || proposed.rows !== term.rows);
-			if (theirs !== undefined || sizeDrifted) {
+			// Reclaim immediately only if another client (Mobile Rex / Rex Desktop) took ownership; let container size
+			// changes settle via the debounced ResizeObserver so transient session-switch layouts never trigger resizes.
+			if (theirs !== undefined) {
 				lastSent = undefined;
-				refit(theirs !== undefined);
+				refit(true);
+			} else {
+				const proposed = measureSize();
+				if (proposed !== undefined && (proposed.cols !== term.cols || proposed.rows !== term.rows)) {
+					cancelResizeDebounce();
+					resizeDebounce = setTimeout(() => {
+						resizeDebounce = undefined;
+						if (stopped || view.hidden || !isLaidOut(host)) return;
+						refit(false);
+					}, RESIZE_DEBOUNCE_MS);
+				}
 			}
-			// Always refresh the WebGL glyph texture atlas after unhiding (Windows/ANGLE can corrupt cached glyph tiles
-			// even when the canvas stayed in DOM under `display: none`), while still avoiding DOM moves & Rex RPCs.
+			// Restore scroll and refresh the WebGL glyph atlas before revealing a reparented host.
+			if (needsRestore && scrollFrame === undefined) scheduleRestore();
 			requestAnimationFrame(() => {
 				if (stopped || view.hidden) return;
 				if (webgl === undefined) attachWebgl();
 				refreshAtlas();
+				if (needsRestore) {
+					if (applyScroll()) needsRestore = false;
+				}
+				if (reparentHiding) {
+					reparentHiding = false;
+					syncVisibility();
+				}
 			});
-			if (needsRestore && scrollFrame === undefined) scheduleRestore();
 			// If the shared mux dropped while backgrounded, wake it immediately with 0ms backoff.
 			rexMuxClient.wakeNow();
 		}
@@ -952,6 +1065,7 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			if (!needsRestore) linesAboveBottom = Math.max(0, term.buffer.active.baseY - term.buffer.active.viewportY);
 			view.hidden = true;
 			needsRestore = true;
+			cancelResizeDebounce();
 			stopWheel();
 			if (scrollFrame !== undefined) {
 				cancelAnimationFrame(scrollFrame);
@@ -988,6 +1102,8 @@ export function RexTerminalView({ terminal }: { readonly terminal: RexTerminal }
 			if (kept.get(terminal) === view) kept.delete(terminal);
 			clearTimeout(expiry);
 			clearTimeout(copiedTimer);
+			cancelResizeDebounce();
+			if (subFrame !== undefined) cancelAnimationFrame(subFrame);
 			stopWheel();
 			if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
 			observer.disconnect();

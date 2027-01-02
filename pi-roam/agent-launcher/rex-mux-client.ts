@@ -14,10 +14,17 @@ const TOKEN_TTL_MS = 50 * 60_000;
 
 export type MuxUrlFetcher = () => Promise<{ kind: string; value?: { url: string }; error?: unknown }>;
 
+export type MuxTerminalSize = {
+	readonly cols: number;
+	readonly rows: number;
+	readonly cellWidthPx?: number;
+	readonly cellHeightPx?: number;
+};
+
 export type MuxChannelCallbacks = {
 	readonly terminal: RexTerminal;
 	/** Called before every initial subscribe and reconnect so the server resizes before formatting `init`. */
-	readonly getSize: () => { readonly cols: number; readonly rows: number } | undefined;
+	readonly getSize: () => MuxTerminalSize | undefined;
 	readonly onMessage: (message: MuxServerMessage) => void;
 	readonly onOutput: (bytes: Uint8Array) => void;
 	readonly onDisconnected: (reason: { readonly forbidden?: boolean; readonly error?: string }) => void;
@@ -26,7 +33,8 @@ export type MuxChannelCallbacks = {
 export type MuxSubscription = {
 	readonly ch: number;
 	sendInput(data: string): void;
-	sendSize(cols: number, rows: number, claim?: boolean): void;
+	sendSize(size: MuxTerminalSize, claim?: boolean): void;
+	disown(): void;
 	requestHistory(): void;
 	resubscribe(): void;
 	unsubscribe(): void;
@@ -73,9 +81,22 @@ class RexMuxClient {
 				if (!this.#entries.has(ch)) return;
 				this.#sendJson({ t: "in", ch, d });
 			},
-			sendSize: (cols: number, rows: number, claim = true) => {
+			sendSize: (size: MuxTerminalSize, claim = true) => {
 				if (!this.#entries.has(ch)) return;
-				this.#sendJson({ t: "size", ch, cols, rows, claim });
+				this.#sendJson({
+					t: "size",
+					ch,
+					cols: size.cols,
+					rows: size.rows,
+					...(size.cellWidthPx !== undefined && size.cellHeightPx !== undefined
+						? { cellWidthPx: size.cellWidthPx, cellHeightPx: size.cellHeightPx }
+						: {}),
+					claim,
+				});
+			},
+			disown: () => {
+				if (!this.#entries.has(ch)) return;
+				this.#sendJson({ t: "disown", ch });
 			},
 			requestHistory: () => {
 				if (!this.#entries.has(ch)) return;
@@ -111,9 +132,19 @@ class RexMuxClient {
 		void this.#ensureConnected();
 	}
 
+	/** Releases Pi Roam's Rex block ownership so Rex Desktop / Mobile Rex immediately gets its native terminal size. */
+	disownAll(): void {
+		if (this.#entries.size === 0) return;
+		this.#sendJson({ t: "disown" });
+	}
+
 	#bindWakeListeners(): void {
 		if (this.#listenersBound || typeof window === "undefined" || typeof document === "undefined") return;
 		this.#listenersBound = true;
+		// Note: Do NOT disown on `window.blur` — if Rex Desktop is running in the background at a wider size,
+		// alt-tabbing away from Pi Roam and back would bounce width (107 -> 178 -> 107) and trigger agy to re-dump
+		// ~1 MB of conversation history on every alt-tab. Rex Desktop / Mobile Rex claim ownership on interaction,
+		// and Pi Roam releases ownership only after idle channel eviction or explicit disown.
 		const onWake = () => {
 			if (document.visibilityState === "visible") this.wakeNow();
 		};
@@ -224,7 +255,15 @@ class RexMuxClient {
 			t: "sub",
 			ch: entry.ch,
 			terminal: entry.callbacks.terminal,
-			...(size !== undefined ? { cols: size.cols, rows: size.rows } : {}),
+			...(size !== undefined
+				? {
+						cols: size.cols,
+						rows: size.rows,
+						...(size.cellWidthPx !== undefined && size.cellHeightPx !== undefined
+							? { cellWidthPx: size.cellWidthPx, cellHeightPx: size.cellHeightPx }
+							: {}),
+					}
+				: {}),
 		};
 		ws.send(JSON.stringify(msg));
 	}

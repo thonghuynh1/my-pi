@@ -5,13 +5,14 @@ import {
 	type HubDeps,
 	RexTerminalHubCore,
 	type TerminalHandle,
+	type TerminalSize,
 	type TerminalSubscriber,
 	type ThemeSnapshot,
 } from "./core/rex-hub.ts";
 import { RexControl, rexSocket } from "./rex.ts";
 import { screens } from "./screens.ts";
 
-export type { TerminalHandle, TerminalSubscriber, ThemeSnapshot };
+export type { TerminalHandle, TerminalSize, TerminalSubscriber, ThemeSnapshot };
 
 export class RexTerminalHub extends RexTerminalHubCore {
 	constructor(deps: Partial<HubDeps> = {}) {

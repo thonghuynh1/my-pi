@@ -21,9 +21,9 @@ import {
 	type WebSocketHandle,
 } from "@earendil-works/pi-roam/v1/server";
 import { RexTerminal } from "./contract.ts";
-import { encodeMuxBinary, isChannelId, isTerminalSize } from "./mux-protocol.ts";
+import { encodeMuxBinary, isCellPx, isChannelId, isTerminalSize } from "./mux-protocol.ts";
 import { agentLauncherPlugin } from "./plugin.ts";
-import type { RexTerminalHub, TerminalHandle, TerminalSubscriber } from "./rex-hub.ts";
+import type { RexTerminalHub, TerminalHandle, TerminalSize, TerminalSubscriber } from "./rex-hub.ts";
 import type { RexLink } from "./rex-link.ts";
 
 export const ATTACH_PATH = agentLauncherPlugin.route("attach");
@@ -107,11 +107,21 @@ async function serveMux(
 			d?: unknown;
 			cols?: unknown;
 			rows?: unknown;
+			cellWidthPx?: unknown;
+			cellHeightPx?: unknown;
 			claim?: unknown;
 		};
 		try {
 			msg = JSON.parse(String(raw));
 		} catch {
+			return;
+		}
+		if (msg.t === "disown") {
+			if (isChannelId(msg.ch)) {
+				channels.get(msg.ch)?.disown();
+			} else {
+				for (const handle of channels.values()) handle.disown();
+			}
 			return;
 		}
 		if (!isChannelId(msg.ch)) return;
@@ -125,8 +135,7 @@ async function serveMux(
 			dropChannel(ch);
 			const token = { cancelled: false };
 			pendingSubs.set(ch, token);
-			const initialSize =
-				isTerminalSize(msg.cols) && isTerminalSize(msg.rows) ? { cols: msg.cols, rows: msg.rows } : undefined;
+			const initialSize = parseSize(msg.cols, msg.rows, msg.cellWidthPx, msg.cellHeightPx);
 			const terminalName = msg.terminal;
 
 			const subscribe = async () => {
@@ -184,8 +193,9 @@ async function serveMux(
 
 		if (msg.t === "in" && typeof msg.d === "string" && msg.d.length <= MAX_INPUT_CHARS) {
 			handle.input(msg.d);
-		} else if (msg.t === "size" && isTerminalSize(msg.cols) && isTerminalSize(msg.rows)) {
-			handle.resize(msg.cols, msg.rows, msg.claim !== false);
+		} else if (msg.t === "size") {
+			const size = parseSize(msg.cols, msg.rows, msg.cellWidthPx, msg.cellHeightPx);
+			if (size !== undefined) handle.resize(size, msg.claim !== false);
 		} else if (msg.t === "history") {
 			handle.requestHistory();
 		}
@@ -243,7 +253,15 @@ async function attachSingle(
 	socket.once("close", () => handle.unsubscribe());
 	socket.on("message", (raw: Buffer, binary: boolean) => {
 		if (binary) return;
-		let asked: { t?: unknown; d?: unknown; cols?: unknown; rows?: unknown; claim?: unknown };
+		let asked: {
+			t?: unknown;
+			d?: unknown;
+			cols?: unknown;
+			rows?: unknown;
+			cellWidthPx?: unknown;
+			cellHeightPx?: unknown;
+			claim?: unknown;
+		};
 		try {
 			asked = JSON.parse(String(raw));
 		} catch {
@@ -251,8 +269,11 @@ async function attachSingle(
 		}
 		if (asked.t === "in" && typeof asked.d === "string" && asked.d.length <= MAX_INPUT_CHARS) {
 			handle.input(asked.d);
-		} else if (asked.t === "size" && isTerminalSize(asked.cols) && isTerminalSize(asked.rows)) {
-			handle.resize(asked.cols, asked.rows, asked.claim !== false);
+		} else if (asked.t === "size") {
+			const size = parseSize(asked.cols, asked.rows, asked.cellWidthPx, asked.cellHeightPx);
+			if (size !== undefined) handle.resize(size, asked.claim !== false);
+		} else if (asked.t === "disown") {
+			handle.disown();
 		} else if (asked.t === "history") {
 			handle.requestHistory();
 		}
@@ -269,6 +290,19 @@ async function isOwner(ctx: Ctx): Promise<boolean> {
 	} finally {
 		access.release();
 	}
+}
+
+function parseSize(
+	cols: unknown,
+	rows: unknown,
+	cellWidthPx: unknown,
+	cellHeightPx: unknown,
+): TerminalSize | undefined {
+	if (!isTerminalSize(cols) || !isTerminalSize(rows)) return undefined;
+	if (isCellPx(cellWidthPx) && isCellPx(cellHeightPx)) {
+		return { cols, rows, cellWidthPx, cellHeightPx };
+	}
+	return { cols, rows };
 }
 
 function sendJson(socket: WebSocketHandle, message: Record<string, unknown>): void {

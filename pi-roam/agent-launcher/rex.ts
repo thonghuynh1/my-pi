@@ -41,7 +41,20 @@ export function rexSocket(path: string, protocol: string): WebSocket {
 		createConnection: () => stream as never,
 		perMessageDeflate: false,
 	});
-	const end = () => child.kill();
+	let ended = false;
+	const end = () => {
+		if (ended) return;
+		ended = true;
+		// Let any WS close(1000) frame flush through dial-stdio before terminating the helper process so Rex ends the stream cleanly.
+		try {
+			child.stdin.end();
+		} catch {
+			// Already ended.
+		}
+		setTimeout(() => {
+			if (child.exitCode === null) child.kill();
+		}, 100).unref();
+	};
 	socket.on("close", end);
 	socket.on("error", end);
 	return socket;

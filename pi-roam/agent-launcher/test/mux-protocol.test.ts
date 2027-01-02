@@ -3,6 +3,7 @@ import { it } from "node:test";
 import {
 	decodeMuxBinary,
 	encodeMuxBinary,
+	isCellPx,
 	isChannelId,
 	isTerminalSize,
 	MUX_BINARY_HEADER_BYTES,
@@ -59,4 +60,10 @@ it("validates terminal dimensions and channel IDs", () => {
 	assert.equal(isChannelId(0), false);
 	assert.equal(isChannelId(-1), false);
 	assert.equal(isChannelId(1.5), false);
+
+	assert.equal(isCellPx(9), true);
+	assert.equal(isCellPx(19), true);
+	assert.equal(isCellPx(0), false);
+	assert.equal(isCellPx(300), false);
+	assert.equal(isCellPx(9.5), false);
 });
